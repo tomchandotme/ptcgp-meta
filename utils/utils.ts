@@ -5,33 +5,139 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+const numberFormatter = new Intl.NumberFormat("en-US");
+
+/** Format an integer with thousands separators (e.g. 1,167). */
+export function formatNumber(value: number): string {
+  return numberFormatter.format(value);
+}
+
+export interface WinRateTier {
+  /** Inclusive lower bound for the tier. */
+  min: number;
+  label: string;
+  rangeLabel: string;
+  badgeClass: string;
+  swatchClass: string;
+}
+
+/**
+ * Sequential emerald → rose heat scale; [49, 51) is a neutral band around 50%.
+ * Shared by the table badges and the "Table key" legend so the thresholds
+ * only need to be maintained in one place.
+ */
+export const WIN_RATE_TIERS: readonly WinRateTier[] = [
+  {
+    min: 55,
+    label: "S-tier",
+    rangeLabel: "55%+",
+    badgeClass:
+      "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    swatchClass: "bg-emerald-500",
+  },
+  {
+    min: 51,
+    label: "Tier 1",
+    rangeLabel: "51–54.9%",
+    badgeClass:
+      "border-teal-500/50 bg-teal-500/10 text-teal-600 dark:text-teal-400",
+    swatchClass: "bg-teal-500",
+  },
+  {
+    min: 49,
+    label: "Tier 2",
+    rangeLabel: "49–50.9%",
+    badgeClass:
+      "border-slate-500/50 bg-slate-500/10 text-slate-600 dark:text-slate-400",
+    swatchClass: "bg-slate-500",
+  },
+  {
+    min: 47.5,
+    label: "Tier 3",
+    rangeLabel: "47.5–48.9%",
+    badgeClass:
+      "border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    swatchClass: "bg-amber-500",
+  },
+  {
+    min: Number.NEGATIVE_INFINITY,
+    label: "Tier 4",
+    rangeLabel: "<47.5%",
+    badgeClass:
+      "border-rose-500/50 bg-rose-500/10 text-rose-600 dark:text-rose-400",
+    swatchClass: "bg-rose-500",
+  },
+];
+
+/** Resolve the performance tier for a win rate percentage. */
+export function getWinRateTier(winRate: number): WinRateTier {
+  return (
+    WIN_RATE_TIERS.find((tier) => winRate >= tier.min) ??
+    WIN_RATE_TIERS[WIN_RATE_TIERS.length - 1]
+  );
+}
+
 /**
  * Returns Tailwind CSS classes for win rate badges based on performance tiers.
- *
- * Sequential emerald → rose heat scale; [49, 51) is a neutral band around 50%:
- * - S-Tier (>= 55%): Emerald
- * - Tier 1 (51% - 55%): Teal
- * - Tier 2 (49% - 51%): Slate
- * - Tier 3 (47.5% - 49%): Amber
- * - Tier 4 (< 47.5%): Rose
  *
  * @param winRate - The win rate percentage
  * @returns Class string for the badge
  */
 export function getWinRateColor(winRate: number): string {
-  if (winRate >= 55) {
-    return "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
-  }
-  if (winRate >= 51) {
-    return "border-teal-500/50 bg-teal-500/10 text-teal-600 dark:text-teal-400";
-  }
-  if (winRate >= 49) {
-    return "border-slate-500/50 bg-slate-500/10 text-slate-600 dark:text-slate-400";
-  }
-  if (winRate >= 47.5) {
-    return "border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400";
-  }
-  return "border-rose-500/50 bg-rose-500/10 text-rose-600 dark:text-rose-400";
+  return getWinRateTier(winRate).badgeClass;
+}
+
+export interface SetInfo {
+  /** Set code from the selected Limitless option, e.g. "B4a". */
+  code?: string;
+  /** Human-readable set name without the code or trailing description. */
+  name: string;
+  /** Trailing parenthetical from Limitless, e.g. "209 tournaments, …". */
+  description?: string;
+  tournaments?: number;
+  players?: number;
+  matches?: number;
+}
+
+const parseStat = (text: string | undefined, unit: string) => {
+  if (!text) return undefined;
+
+  const match = text.match(new RegExp(`([\\d,]+)\\s+${unit}\\b`, "i"));
+  if (!match?.[1]) return undefined;
+
+  const value = Number(match[1].replace(/,/g, ""));
+  return Number.isFinite(value) ? value : undefined;
+};
+
+/**
+ * Split the scraped set label into display-friendly pieces.
+ *
+ * Example:
+ * "B4a - Team Rocket's Ambition (209 tournaments, 14964 players, 38800 matches/games*)"
+ * → { code: "B4a", name: "Team Rocket's Ambition", tournaments: 209, … }
+ */
+export function parseSetInfo(label?: string): SetInfo | undefined {
+  const normalized = label?.trim().replace(/\s+/g, " ");
+  if (!normalized) return undefined;
+
+  const descriptionMatch = normalized.match(/\s*\(([^)]*)\)\s*$/);
+  const description = descriptionMatch?.[1]?.trim() || undefined;
+  const title = (
+    descriptionMatch ? normalized.slice(0, descriptionMatch.index) : normalized
+  ).trim();
+
+  const codeMatch = title.match(/^([A-Za-z]+\d+[a-z]?)\s*[-–—]\s*(.+)$/);
+  const code = codeMatch?.[1]?.trim();
+  const name = (codeMatch?.[2] ?? title).trim() || normalized;
+
+  return {
+    code,
+    name,
+    description,
+    tournaments: parseStat(description, "tournaments?"),
+    players: parseStat(description, "players?"),
+    matches: parseStat(description, "matches?"),
+  };
 }
 
 const DECK_NAME_PREFIXES = [

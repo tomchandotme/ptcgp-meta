@@ -1,4 +1,13 @@
 import type { ReactNode } from "react";
+import { ArrowUpRight } from "lucide-react";
+import { formatNumber, parseSetInfo } from "@/utils/utils";
+
+const DATA_SOURCE_URL = "https://play.limitlesstcg.com/decks?game=POCKET";
+
+const listFormatter = new Intl.ListFormat("en-US", {
+  style: "long",
+  type: "conjunction",
+});
 
 export function PageShell({ children }: { children: ReactNode }) {
   return (
@@ -7,28 +16,80 @@ export function PageShell({ children }: { children: ReactNode }) {
 }
 
 export function PageHeader({ set }: { set?: string }) {
+  const info = parseSetInfo(set);
+
+  const stats = [
+    info?.tournaments != null
+      ? `${formatNumber(info.tournaments)} tournaments`
+      : null,
+    info?.players != null ? `${formatNumber(info.players)} players` : null,
+    info?.matches != null ? `${formatNumber(info.matches)} matches` : null,
+  ].filter((stat): stat is string => stat !== null);
+
+  const statsText = stats.length > 0 ? listFormatter.format(stats) : undefined;
+
   return (
-    <div className={set ? "mb-6" : "sr-only"}>
-      <h1 className="sr-only">
-        PTCGP Meta. Competitive Pokémon TCG Pocket deck statistics.
-      </h1>
-      {set ? (
-        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="font-display text-foil text-xs font-semibold tracking-[0.22em] uppercase">
-            Set
+    <header className="mb-6 border-b pb-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-foil flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.65rem] font-semibold tracking-[0.22em] uppercase">
+            <span>Pokémon TCG Pocket</span>
+            <span aria-hidden="true" className="bg-foil/50 h-px w-5" />
+            <span className="text-muted-foreground">
+              {info?.code ? `Set ${info.code}` : "Current meta"}
+            </span>
+          </p>
+
+          <h1 className="font-display mt-2 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+            {info ? (
+              <>
+                <span className="sr-only">Pokémon TCG Pocket meta: </span>
+                {info.name}
+              </>
+            ) : (
+              "Pokémon TCG Pocket Meta"
+            )}
+          </h1>
+
+          <p className="text-muted-foreground mt-2 max-w-2xl text-sm">
+            {statsText ? (
+              <>Deck shares and win rates across {statsText}.</>
+            ) : info?.description ? (
+              info.description
+            ) : (
+              "Live deck shares and win rates from the competitive Pokémon TCG Pocket scene."
+            )}
+          </p>
+        </div>
+
+        <div className="text-muted-foreground flex shrink-0 flex-col gap-1 text-xs sm:items-end">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className="bg-energy size-1.5 rounded-full"
+            />
+            Refreshes hourly
           </span>
-          <span className="text-sm">{set}</span>
-        </p>
-      ) : null}
-    </div>
+          <a
+            href={DATA_SOURCE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-foreground focus-visible:ring-ring inline-flex items-center gap-1 rounded-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
+          >
+            Data from Limitless TCG
+            <ArrowUpRight aria-hidden="true" className="size-3" />
+          </a>
+        </div>
+      </div>
+    </header>
   );
 }
 
 export function PageFooter() {
   return (
-    <footer className="text-muted-foreground mt-16 flex items-center justify-between border-t pt-6 pb-10 text-xs">
+    <footer className="text-muted-foreground mt-16 flex flex-col gap-1.5 border-t pt-6 pb-10 text-xs sm:flex-row sm:items-center sm:justify-between">
       <p>© {new Date().getFullYear()} PTCGP Meta</p>
-      <p>Data from Limitless TCG</p>
+      <p>Unofficial fan tracker · Not affiliated with The Pokémon Company.</p>
     </footer>
   );
 }

@@ -15,20 +15,26 @@ export default function Error({
   }, [error]);
 
   return (
-    <main className="container mx-auto flex min-h-[60vh] max-w-5xl flex-col items-center justify-center px-4 py-8 text-center">
-      <h1 className="font-display text-4xl font-semibold tracking-tight">
-        Meta data didn&apos;t load
-      </h1>
-      <p className="text-muted-foreground mt-4 mb-8 text-lg">
-        Refresh and try again.
-      </p>
-      <div className="flex gap-4">
-        <Button onClick={() => reset()} variant="default">
-          Try again
-        </Button>
-        <Button onClick={() => window.location.reload()} variant="outline">
-          Reload page
-        </Button>
+    <main className="container mx-auto flex min-h-[60vh] max-w-5xl items-center justify-center px-4 py-8">
+      <div
+        role="alert"
+        className="w-full max-w-lg rounded-lg border border-dashed px-6 py-10 text-center"
+      >
+        <p className="text-foil text-[0.65rem] font-semibold tracking-[0.22em] uppercase">
+          Connection error
+        </p>
+        <h1 className="font-display mt-2 text-3xl font-semibold tracking-tight">
+          Meta data didn&apos;t load
+        </h1>
+        <p className="text-muted-foreground mt-3 text-sm">
+          Limitless may be temporarily unavailable. Try again in a moment.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button onClick={() => reset()}>Try again</Button>
+          <Button onClick={() => window.location.reload()} variant="outline">
+            Reload page
+          </Button>
+        </div>
       </div>
     </main>
   );

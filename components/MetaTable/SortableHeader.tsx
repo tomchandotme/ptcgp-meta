@@ -6,11 +6,13 @@ import { cn } from "@/utils/utils";
 interface SortableHeaderProps<TData, TValue> {
   column: Column<TData, TValue>;
   title: string;
+  align?: "start" | "center";
 }
 
 export const SortableHeader = <TData, TValue>({
   column,
   title,
+  align = "start",
 }: SortableHeaderProps<TData, TValue>) => {
   const isSorted = column.getIsSorted();
   const sortState =
@@ -26,7 +28,8 @@ export const SortableHeader = <TData, TValue>({
       size="sm"
       aria-label={`Sort by ${title}, currently ${sortState}`}
       className={cn(
-        "data-[state=open]:bg-accent -ml-3 h-8",
+        "data-[state=open]:bg-accent h-8",
+        align === "center" ? "mx-auto" : "-ml-3",
         isSorted && "text-foil font-semibold",
       )}
       onClick={() => column.toggleSorting(isSorted === "asc")}

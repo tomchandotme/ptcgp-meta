@@ -9,7 +9,7 @@ import {
   getSortedRowModel,
   useReactTable,
 } from "@tanstack/react-table";
-import { Search, X } from "lucide-react";
+import { MoveHorizontal, RotateCcw, Search, X } from "lucide-react";
 import {
   parseAsInteger,
   parseAsString,
@@ -30,8 +30,9 @@ import { Slider } from "@/components/ui/slider";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ParsedMetaRow } from "@/utils/crawler";
-import { columns } from "./columns";
-import { cn, parseDeckName } from "@/utils/utils";
+import { getColumns } from "./columns";
+import { TableKey } from "./TableKey";
+import { cn, formatNumber, parseDeckName } from "@/utils/utils";
 
 const SORTABLE_COLUMNS = [
   "count",
@@ -96,24 +97,43 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
   };
 
   const placeholder = useMemo(() => {
-    const topPokemons = data.slice(0, 2).map((v) => parseDeckName(v.deck)[0]);
+    const examples = data
+      .slice(0, 2)
+      .map((row) => parseDeckName(row.deck)[0])
+      .filter((name): name is string => Boolean(name));
 
-    return `Ex: ${topPokemons.join(", ")}...`;
+    return examples.length > 0
+      ? `Try ${examples.join(" or ")}…`
+      : "Search by Pokémon or deck name…";
   }, [data]);
 
+  // Keep the share bars on a stable scale when filtering. Raw meta shares are
+  // often under 10%, so comparing against 100% would render near-invisible bars.
+  const maxSharePercent = useMemo(
+    () =>
+      data.reduce((max, row) => Math.max(max, row.sharePercent ?? 0), 0) || 1,
+    [data],
+  );
+
+  const tableColumns = useMemo(
+    () => getColumns(maxSharePercent),
+    [maxSharePercent],
+  );
+
   const filteredData = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+
     return data.filter((row) => {
       const matchesAppearance = (row.count ?? 0) >= minAppearance;
-      const matchesSearch = row.deck
-        .toLowerCase()
-        .includes(searchTerm.toLowerCase());
+      const matchesSearch =
+        query === "" || row.deck.toLowerCase().includes(query);
       return matchesAppearance && matchesSearch;
     });
   }, [data, minAppearance, searchTerm]);
 
   const table = useReactTable({
     data: filteredData,
-    columns,
+    columns: tableColumns,
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -123,8 +143,14 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
   });
 
   const hasRows = table.getRowModel().rows.length > 0;
-  const canClearFilters =
-    searchTerm !== "" || minAppearance !== DEFAULT_MIN_APPEARANCE;
+  const hasSearch = searchTerm.trim() !== "";
+  const canClearFilters = hasSearch || minAppearance !== DEFAULT_MIN_APPEARANCE;
+
+  const clearFilters = () =>
+    void setFilters({
+      q: "",
+      min: DEFAULT_MIN_APPEARANCE,
+    });
 
   return (
     <div className="w-full space-y-6">
@@ -137,7 +163,7 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
             >
               Search
             </label>
-            <p className="text-muted-foreground text-xs">
+            <p id="search-help" className="text-muted-foreground text-xs">
               Pokémon or deck name.
             </p>
           </div>
@@ -148,9 +174,13 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
             />
             <Input
               id="search-decks"
+              type="text"
               placeholder={placeholder}
               value={searchTerm}
               onChange={(e) => void setFilters({ q: e.target.value })}
+              aria-describedby="search-help"
+              autoComplete="off"
+              spellCheck={false}
               className="pr-9 pl-9"
             />
             {searchTerm && (
@@ -169,19 +199,23 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
 
         <div className="space-y-3">
           <div className="space-y-1">
-            <label
-              htmlFor="min-appearance"
-              className="text-sm leading-none font-semibold tracking-tight"
+            <span
+              id="min-appearance-label"
+              className="block text-sm leading-none font-semibold tracking-tight"
             >
               Minimum appearances
-            </label>
-            <p className="text-muted-foreground text-xs">
-              Hide decks below {minAppearance} events.
+            </span>
+            <p
+              id="min-appearance-help"
+              className="text-muted-foreground text-xs"
+            >
+              {minAppearance > 0
+                ? `Hide decks with fewer than ${minAppearance} appearances.`
+                : "All decks are shown."}
             </p>
           </div>
           <div className="flex items-center gap-4">
             <Slider
-              id="min-appearance"
               min={0}
               max={50}
               step={5}
@@ -191,6 +225,8 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
                   min: values[0] ?? minAppearance,
                 })
               }
+              thumbAriaLabelledBy="min-appearance-label"
+              thumbAriaDescribedBy="min-appearance-help"
               className="flex-1"
             />
             <span className="bg-muted w-10 rounded-md py-1 text-center font-mono text-sm font-bold tabular-nums">
@@ -200,96 +236,140 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
         </div>
       </div>
 
-      <div className="bg-card relative w-full max-w-full overflow-hidden rounded-lg border max-md:overflow-x-auto max-md:overscroll-x-contain">
-        <Table className="min-w-[42rem]">
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id} className="hover:bg-transparent">
-                {headerGroup.headers.map((header) => {
-                  const sorted = header.column.getIsSorted();
-                  const ariaSort =
-                    sorted === "asc"
-                      ? "ascending"
-                      : sorted === "desc"
-                        ? "descending"
-                        : header.column.getCanSort()
-                          ? "none"
-                          : undefined;
-                  const isDeck = header.column.id === "deck";
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p
+            className="text-muted-foreground text-xs"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            Showing{" "}
+            <span className="text-foreground font-mono font-semibold">
+              {formatNumber(filteredData.length)}
+            </span>{" "}
+            of <span className="font-mono">{formatNumber(data.length)}</span>{" "}
+            decks
+          </p>
 
-                  return (
-                    <TableHead
-                      key={header.id}
-                      className={cn(
-                        "bg-muted/95 h-10 py-2",
-                        isDeck && "min-w-48",
-                      )}
-                      aria-sort={ariaSort}
-                    >
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )}
-                    </TableHead>
-                  );
-                })}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {hasRows ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id} className="group">
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell
-                      key={cell.id}
-                      className={cn(
-                        "py-3",
-                        cell.column.id === "deck" && "min-w-48",
-                      )}
-                    >
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext(),
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={columns.length}
-                  className="h-36 text-center"
+          <div className="flex items-center gap-1">
+            <TableKey />
+            {canClearFilters ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-mr-2 h-8 gap-1.5 px-2 text-xs"
+                onClick={clearFilters}
+              >
+                <RotateCcw aria-hidden="true" />
+                Reset filters
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <p className="text-muted-foreground flex items-center gap-1.5 text-xs md:hidden">
+          <MoveHorizontal aria-hidden="true" className="size-3.5" />
+          Swipe the table for share, matches, and win rate
+        </p>
+
+        <div className="bg-card relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border md:overflow-visible">
+          <Table
+            aria-label="Pokémon TCG Pocket deck meta statistics"
+            className="min-w-[42rem] md:min-w-0"
+          >
+            <TableHeader>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <TableRow
+                  key={headerGroup.id}
+                  className="border-0 hover:bg-transparent"
                 >
-                  <p className="text-foreground font-medium">
-                    No decks match these filters
-                  </p>
-                  <p className="text-muted-foreground mt-1 text-sm">
-                    Clear search or lower the appearance minimum.
-                  </p>
-                  {canClearFilters ? (
+                  {headerGroup.headers.map((header) => {
+                    const sorted = header.column.getIsSorted();
+                    const ariaSort =
+                      sorted === "asc"
+                        ? "ascending"
+                        : sorted === "desc"
+                          ? "descending"
+                          : header.column.getCanSort()
+                            ? "none"
+                            : undefined;
+                    const isDeck = header.column.id === "deck";
+                    const isFirst = headerGroup.headers[0] === header;
+                    const isLast =
+                      headerGroup.headers[headerGroup.headers.length - 1] ===
+                      header;
+
+                    return (
+                      <TableHead
+                        key={header.id}
+                        className={cn(
+                          "bg-muted h-10 border-b py-2",
+                          "md:sticky md:top-14 md:z-20",
+                          isDeck ? "min-w-48" : "text-center",
+                          isFirst && "rounded-tl-lg",
+                          isLast && "rounded-tr-lg",
+                        )}
+                        aria-sort={ariaSort}
+                      >
+                        {header.isPlaceholder
+                          ? null
+                          : flexRender(
+                              header.column.columnDef.header,
+                              header.getContext(),
+                            )}
+                      </TableHead>
+                    );
+                  })}
+                </TableRow>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {hasRows ? (
+                table.getRowModel().rows.map((row) => (
+                  <TableRow key={row.id} className="group">
+                    {row.getVisibleCells().map((cell) => (
+                      <TableCell
+                        key={cell.id}
+                        className={cn(
+                          "py-3",
+                          cell.column.id === "deck" && "min-w-48",
+                          cell.column.id !== "deck" && "text-center",
+                        )}
+                      >
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext(),
+                        )}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell
+                    colSpan={tableColumns.length}
+                    className="h-36 text-center"
+                  >
+                    <p className="text-foreground font-medium">
+                      No decks match these filters
+                    </p>
+                    <p className="text-muted-foreground mt-1 text-sm">
+                      Clear search or lower the appearance minimum.
+                    </p>
                     <Button
                       variant="outline"
                       size="sm"
                       className="mt-4"
-                      onClick={() =>
-                        void setFilters({
-                          q: "",
-                          min: DEFAULT_MIN_APPEARANCE,
-                        })
-                      }
+                      onClick={() => void setFilters({ q: "", min: 0 })}
                     >
-                      Clear filters
+                      Show all decks
                     </Button>
-                  ) : null}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
       </div>
     </div>
   );

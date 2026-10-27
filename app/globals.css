@@ -34,6 +34,7 @@
 
 /* Sleeve paper + ink + foil stamp; energy for controls. Not cream/serif, not acid-green. */
 :root {
+  color-scheme: light;
   --background: #f2f0f5;
   --foreground: #1a1520;
   --card: #fbfafc;
@@ -51,12 +52,13 @@
   --border: #d4cedc;
   --input: #d4cedc;
   --ring: #3b6fcf;
-  --foil: #8a7014;
+  --foil: #7a6210;
   --energy: #3b6fcf;
   --radius: 0.5rem;
 }
 
 .dark {
+  color-scheme: dark;
   --background: #1a1520;
   --foreground: #f2f0f5;
   --card: #221c2a;

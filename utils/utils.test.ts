@@ -1,5 +1,10 @@
 import { expect, test, describe } from "bun:test";
-import { getWinRateColor, parseDeckName } from "./utils";
+import {
+  getWinRateColor,
+  getWinRateTier,
+  parseDeckName,
+  parseSetInfo,
+} from "./utils";
 
 describe("parseDeckName", () => {
   test("handles single pokemon", () => {
@@ -168,6 +173,73 @@ describe("parseDeckName", () => {
       "Nidoran♀",
       "Nidoran♂",
     ]);
+  });
+});
+
+describe("parseSetInfo", () => {
+  test("parses a Limitless set label with codes and stats", () => {
+    expect(
+      parseSetInfo(
+        "B4a - Team Rocket's Ambition (209 tournaments, 14964 players, 38800 matches/games*)",
+      ),
+    ).toEqual({
+      code: "B4a",
+      name: "Team Rocket's Ambition",
+      description: "209 tournaments, 14964 players, 38800 matches/games*",
+      tournaments: 209,
+      players: 14964,
+      matches: 38800,
+    });
+  });
+
+  test("normalizes whitespace and comma-separated stats", () => {
+    expect(
+      parseSetInfo(
+        "B4 -   Ruler of the Skies  (1,234 tournaments, 5,678 players, 9,012 matches)",
+      ),
+    ).toMatchObject({
+      code: "B4",
+      name: "Ruler of the Skies",
+      tournaments: 1234,
+      players: 5678,
+      matches: 9012,
+    });
+  });
+
+  test("keeps non-stat descriptions without inventing numbers", () => {
+    expect(
+      parseSetInfo("Wisdom of Sea and Sky (Last 14 days · Standard format)"),
+    ).toMatchObject({
+      name: "Wisdom of Sea and Sky",
+      description: "Last 14 days · Standard format",
+      tournaments: undefined,
+      players: undefined,
+      matches: undefined,
+    });
+  });
+
+  test("handles labels without a code or description", () => {
+    expect(parseSetInfo("Mega Rising")).toEqual({
+      code: undefined,
+      name: "Mega Rising",
+      description: undefined,
+      tournaments: undefined,
+      players: undefined,
+      matches: undefined,
+    });
+  });
+
+  test("returns undefined for empty labels", () => {
+    expect(parseSetInfo()).toBeUndefined();
+    expect(parseSetInfo("   ")).toBeUndefined();
+  });
+});
+
+describe("getWinRateTier", () => {
+  test("exposes tier metadata used by the legend", () => {
+    expect(getWinRateTier(55).label).toBe("S-tier");
+    expect(getWinRateTier(50).label).toBe("Tier 2");
+    expect(getWinRateTier(40).label).toBe("Tier 4");
   });
 });
 
