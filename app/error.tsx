@@ -20,13 +20,13 @@ export default function Error({
         role="alert"
         className="w-full max-w-lg rounded-lg border border-dashed px-6 py-10 text-center"
       >
-        <p className="text-foil text-[0.65rem] font-semibold tracking-[0.22em] uppercase">
+        <p className="text-[0.65rem] font-semibold tracking-[0.22em] text-foil uppercase">
           Connection error
         </p>
-        <h1 className="font-display mt-2 text-3xl font-semibold tracking-tight">
+        <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight">
           Meta data didn&apos;t load
         </h1>
-        <p className="text-muted-foreground mt-3 text-sm">
+        <p className="mt-3 text-sm text-muted-foreground">
           Limitless may be temporarily unavailable. Try again in a moment.
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-3">

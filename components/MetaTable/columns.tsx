@@ -15,8 +15,6 @@ export function getColumns(
       accessorKey: "deck",
       header: "Deck",
       cell: ({ row }) => {
-        // Limitless lists at most two sprites per deck; cap defensively so a
-        // future third sprite cannot break the fixed-width sprite cluster.
         const images: string[] = (row.original.pokemonImages || []).slice(0, 2);
         const deck: string = row.original.deck;
         const deckUrl = row.original.deckUrl;
@@ -27,8 +25,8 @@ export function getColumns(
             key={`${name}-${i}`}
             className={
               i === 0
-                ? "font-display text-foreground text-lg leading-none font-semibold tracking-tight"
-                : "text-muted-foreground text-sm leading-none font-medium"
+                ? "font-display text-lg leading-none font-semibold tracking-tight text-foreground"
+                : "text-sm leading-none font-medium text-muted-foreground"
             }
           >
             {name}
@@ -69,7 +67,7 @@ export function getColumns(
                 href={deckUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="focus-visible:ring-ring flex flex-col gap-0.5 rounded-sm hover:underline focus-visible:ring-2 focus-visible:outline-none"
+                className="flex flex-col gap-0.5 rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 {nameContent}
               </a>
@@ -103,12 +101,10 @@ export function getColumns(
         const val = Number(row.getValue("sharePercent"));
         if (!Number.isFinite(val)) {
           return (
-            <div className="text-muted-foreground text-center font-mono">-</div>
+            <div className="text-center font-mono text-muted-foreground">-</div>
           );
         }
 
-        // Scale against the most-played deck so the bars are readable: raw
-        // shares are usually <10%, which made every bar a tiny stub.
         const barWidth =
           maxSharePercent > 0
             ? Math.min(Math.max((val / maxSharePercent) * 100, 4), 100)
@@ -120,11 +116,11 @@ export function getColumns(
               {val.toFixed(1)}%
             </span>
             <div
-              className="bg-muted h-1 w-16 overflow-hidden rounded-full"
+              className="h-1 w-16 overflow-hidden rounded-full bg-muted"
               aria-hidden="true"
             >
               <div
-                className="bg-energy h-full rounded-full"
+                className="h-full rounded-full bg-energy"
                 style={{ width: `${barWidth}%` }}
               />
             </div>
@@ -155,7 +151,7 @@ export function getColumns(
         const val = Number(row.getValue("winPercent"));
         if (!Number.isFinite(val)) {
           return (
-            <div className="text-muted-foreground text-center font-mono">-</div>
+            <div className="text-center font-mono text-muted-foreground">-</div>
           );
         }
 

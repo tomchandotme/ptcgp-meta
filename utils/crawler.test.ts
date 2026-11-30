@@ -156,7 +156,6 @@ describe("parseCurrentSet", () => {
       <table class="meta"><tr><th>Deck</th></tr></table>
     `;
     const $ = cheerio.load(html);
-    // description via table.meta prev p
     expect(parseCurrentSet($)).toBe(
       "B4 - Ruler of the Skies (12 tournaments, 1174 players)",
     );

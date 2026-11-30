@@ -31,7 +31,8 @@ export interface ParsedMetaRow {
 
 type CheerioRoot = cheerio.CheerioAPI;
 
-/** Convert data-* rate attrs: fractions (0–1] → percent; values > 1 already percent. */
+const normalizeWhitespace = (s: string) => s.trim().replace(/\s+/g, " ");
+
 const attrToPercent = (raw: string, decimals: number): number | undefined => {
   const f = parseFloat(raw);
   if (Number.isNaN(f)) return undefined;
@@ -58,7 +59,6 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
     return [];
   }
 
-  // 1. Extract headers to use as object keys (scoped to meta table)
   const $headerCells = $table.find("thead th");
   const headers = (
     $headerCells.length
@@ -82,8 +82,6 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
   const scoreIdx = findIndexBy("score");
   const winIdx = findIndexBy("win");
 
-  // 2. Map each row into a structured object, preferring data-* attributes
-  // Cheerio may synthesize <tbody>; live Limitless HTML often omits it.
   return $table
     .find("tbody tr")
     .filter((_, el) => $(el).children("td").length > 0)
@@ -94,7 +92,6 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
 
       const out: ParsedMetaRow = { deck: "" };
 
-      // Pokemon images
       const imgs = tds
         .find("img")
         .map((_, img) => $(img).attr("src") || "")
@@ -102,7 +99,6 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
         .filter(Boolean);
       if (imgs.length) out.pokemonImages = imgs;
 
-      // Deck name + url
       if (deckIdx >= 0) {
         const $deckCell = tds.eq(deckIdx);
         const $a = $deckCell.find("a");
@@ -112,14 +108,12 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
         if (href) out.deckUrl = new URL(href, META_SITE_URL).toString();
       }
 
-      // Count
       if (countIdx >= 0) {
         const c = tds.eq(countIdx).text().trim();
         const n = parseInt(String(c).replace(/,/g, ""), 10);
         if (!Number.isNaN(n)) out.count = n;
       }
 
-      // Share: prefer tr data-share attr
       const dataShare = $tr.attr("data-share");
       if (dataShare != null) {
         const pct = attrToPercent(dataShare, 4);
@@ -132,7 +126,6 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
         }
       }
 
-      // Score cell: derive total matches only (wins + losses + ties)
       if (scoreIdx >= 0) {
         const $scoreCell = tds.eq(scoreIdx);
         const $scoreA = $scoreCell.find("a");
@@ -146,7 +139,6 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
         }
       }
 
-      // Win %: prefer tr data-winrate
       const dataWin = $tr.attr("data-winrate");
       if (dataWin != null) {
         const pct = attrToPercent(dataWin, 2);
@@ -165,21 +157,19 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
 };
 
 export const parseCurrentSet = ($: CheerioRoot): string | undefined => {
-  const normalize = (s: string) => s.trim().replace(/\s+/g, " ");
-
-  // Prefer visible option text (Limitless often omits value=; text is "B4 - Ruler…")
-  const selectedText = normalize($("select#set option:selected").text() || "");
+  const selectedText = normalizeWhitespace(
+    $("select#set option:selected").text() || "",
+  );
   const rawSetVal = $("select#set").val();
   const fromVal =
     typeof rawSetVal === "string"
-      ? normalize(rawSetVal)
+      ? normalizeWhitespace(rawSetVal)
       : Array.isArray(rawSetVal)
-        ? normalize(rawSetVal.join(" "))
+        ? normalizeWhitespace(rawSetVal.join(" "))
         : "";
   const setName = selectedText || fromVal || undefined;
 
-  // Prefer page summary near the meta table (Limitless puts <p> before <table.meta>)
-  const description = normalize(
+  const description = normalizeWhitespace(
     $(".container.content > p").text() ||
       $("table.meta").prevAll("p").first().text() ||
       "",

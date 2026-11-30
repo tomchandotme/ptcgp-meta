@@ -23,7 +23,7 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://ptcg-pocket-meta.vercel.app/"), // Placeholder, typically replaced with actual domain
+  metadataBase: new URL("https://ptcg-pocket-meta.vercel.app/"),
   title: "PTCGP Meta | Pokemon TCG Pocket Meta Tracker",
   description:
     "Real-time meta data and deck statistics for Pokemon TCG Pocket. Track winning decks and competitive trends from Limitless TCG.",
@@ -53,7 +53,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body
-        className={`${archivoNarrow.variable} ${sourceSans.variable} ${plexMono.variable} bg-background min-h-screen antialiased`}
+        className={`${archivoNarrow.variable} ${sourceSans.variable} ${plexMono.variable} min-h-screen bg-background antialiased`}
       >
         <ThemeProvider
           attribute="class"

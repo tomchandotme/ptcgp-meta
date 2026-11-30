@@ -50,7 +50,7 @@ export default function Loading() {
             <Skeleton className="h-7 w-24" />
           </div>
 
-          <div className="bg-card overflow-hidden rounded-lg border">
+          <div className="overflow-hidden rounded-lg border bg-card">
             <Table>
               <TableHeader className="bg-muted/50">
                 <TableRow>

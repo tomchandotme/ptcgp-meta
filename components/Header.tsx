@@ -3,7 +3,7 @@ import { ThemeToggle } from "./ThemeToggle";
 
 export function Header() {
   return (
-    <header className="bg-background/95 sticky top-0 z-50 w-full border-b backdrop-blur-sm">
+    <header className="sticky top-0 z-50 w-full border-b bg-background/95 backdrop-blur-sm">
       <div className="container mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
         <Link
           href="/"

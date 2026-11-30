@@ -7,13 +7,11 @@ export function cn(...inputs: ClassValue[]) {
 
 const numberFormatter = new Intl.NumberFormat("en-US");
 
-/** Format an integer with thousands separators (e.g. 1,167). */
 export function formatNumber(value: number): string {
   return numberFormatter.format(value);
 }
 
 export interface WinRateTier {
-  /** Inclusive lower bound for the tier. */
   min: number;
   label: string;
   rangeLabel: string;
@@ -21,11 +19,6 @@ export interface WinRateTier {
   swatchClass: string;
 }
 
-/**
- * Sequential emerald → rose heat scale; [49, 51) is a neutral band around 50%.
- * Shared by the table badges and the "Table key" legend so the thresholds
- * only need to be maintained in one place.
- */
 export const WIN_RATE_TIERS: readonly WinRateTier[] = [
   {
     min: 55,
@@ -69,7 +62,6 @@ export const WIN_RATE_TIERS: readonly WinRateTier[] = [
   },
 ];
 
-/** Resolve the performance tier for a win rate percentage. */
 export function getWinRateTier(winRate: number): WinRateTier {
   return (
     WIN_RATE_TIERS.find((tier) => winRate >= tier.min) ??
@@ -77,22 +69,13 @@ export function getWinRateTier(winRate: number): WinRateTier {
   );
 }
 
-/**
- * Returns Tailwind CSS classes for win rate badges based on performance tiers.
- *
- * @param winRate - The win rate percentage
- * @returns Class string for the badge
- */
 export function getWinRateColor(winRate: number): string {
   return getWinRateTier(winRate).badgeClass;
 }
 
 export interface SetInfo {
-  /** Set code from the selected Limitless option, e.g. "B4a". */
   code?: string;
-  /** Human-readable set name without the code or trailing description. */
   name: string;
-  /** Trailing parenthetical from Limitless, e.g. "209 tournaments, …". */
   description?: string;
   tournaments?: number;
   players?: number;
@@ -109,13 +92,6 @@ const parseStat = (text: string | undefined, unit: string) => {
   return Number.isFinite(value) ? value : undefined;
 };
 
-/**
- * Split the scraped set label into display-friendly pieces.
- *
- * Example:
- * "B4a - Team Rocket's Ambition (209 tournaments, 14964 players, 38800 matches/games*)"
- * → { code: "B4a", name: "Team Rocket's Ambition", tournaments: 209, … }
- */
 export function parseSetInfo(label?: string): SetInfo | undefined {
   const normalized = label?.trim().replace(/\s+/g, " ");
   if (!normalized) return undefined;
@@ -158,10 +134,6 @@ const DECK_NAME_PREFIXES = [
   "Single Strike",
 ];
 
-/**
- * Multi-word / irregular species from the PTCGP card list that the generic
- * Capitalized-token matcher would split (Tapu, paradox beasts, Rotom forms, etc.).
- */
 const DECK_NAME_SPECIES = [
   "Type: Null",
   "Mr. Mime",
@@ -221,7 +193,7 @@ const escapeRegExp = (value: string) =>
 
 const toPatternAlt = (values: readonly string[]) =>
   [...values]
-    .sort((a, b) => b.length - a.length)
+    .toSorted((a, b) => b.length - a.length)
     .map((value) => escapeRegExp(value).replace(/'/g, "['\u2019]"))
     .join("|");
 
@@ -232,20 +204,9 @@ const DECK_NAME_PATTERN_SOURCE = `(?:(?:${toPatternAlt(DECK_NAME_PREFIXES)})\\s+
 
 const DECK_NAME_PATTERN = new RegExp(DECK_NAME_PATTERN_SOURCE, "g");
 
-/**
- * Parses a deck name into individual Pokémon names.
- * Handles prefixes like "Mega", "Team Rocket's", regional prefixes
- * ("Alolan", "Galarian", "Hisuian", "Paldean"), multi-word species from the
- * PTCGP card list, and suffixes like "ex".
- *
- * Example: "Mega Alolan Exeggutor ex" -> ["Mega Alolan Exeggutor ex"]
- * Example: "Palkia ex Dialga ex" -> ["Palkia ex", "Dialga ex"]
- * Example: "Team Rocket's Weezing ex Hoopa ex" -> ["Team Rocket's Weezing ex", "Hoopa ex"]
- */
 export function parseDeckName(deck: string): string[] {
   if (!deck) return [];
 
-  // Reset lastIndex — global regex is stateful across calls
   DECK_NAME_PATTERN.lastIndex = 0;
   const matches = deck.match(DECK_NAME_PATTERN);
   return matches || [deck];

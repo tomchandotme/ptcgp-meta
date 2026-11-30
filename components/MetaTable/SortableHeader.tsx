@@ -1,3 +1,5 @@
+"use client";
+
 import { Column } from "@tanstack/react-table";
 import { ArrowUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,9 +30,9 @@ export const SortableHeader = <TData, TValue>({
       size="sm"
       aria-label={`Sort by ${title}, currently ${sortState}`}
       className={cn(
-        "data-[state=open]:bg-accent h-8",
+        "h-8 data-[state=open]:bg-accent",
         align === "center" ? "mx-auto" : "-ml-3",
-        isSorted && "text-foil font-semibold",
+        isSorted && "font-semibold text-foil",
       )}
       onClick={() => column.toggleSorting(isSorted === "asc")}
     >

@@ -26,12 +26,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Slider } from "@/components/ui/slider";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ParsedMetaRow } from "@/utils/crawler";
 import { getColumns } from "./columns";
 import { TableKey } from "./TableKey";
+import { AppearanceSlider } from "./AppearanceSlider";
+import {
+  DEFAULT_MIN_APPEARANCE,
+  appearanceHelpText,
+  snapToAppearanceStop,
+} from "./appearanceStops";
 import { cn, formatNumber, parseDeckName } from "@/utils/utils";
 
 const SORTABLE_COLUMNS = [
@@ -45,7 +50,6 @@ type SortableColumn = (typeof SORTABLE_COLUMNS)[number];
 
 const DEFAULT_SORT_ID: SortableColumn = "sharePercent";
 const DEFAULT_SORT_DIR = "desc" as const;
-const DEFAULT_MIN_APPEARANCE = 10;
 
 const urlReplaceThrottle = {
   history: "replace" as const,
@@ -73,7 +77,8 @@ function isSortableColumn(id: string): id is SortableColumn {
 
 export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
   const [filters, setFilters] = useQueryStates(tableParsers);
-  const { q: searchTerm, min: minAppearance, sort, dir } = filters;
+  const { q: searchTerm, min: minQuery, sort, dir } = filters;
+  const minAppearance = snapToAppearanceStop(minQuery);
 
   const sorting = useMemo<SortingState>(
     () => [{ id: sort, desc: dir === "desc" }],
@@ -107,8 +112,6 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
       : "Search by Pokémon or deck name…";
   }, [data]);
 
-  // Keep the share bars on a stable scale when filtering. Raw meta shares are
-  // often under 10%, so comparing against 100% would render near-invisible bars.
   const maxSharePercent = useMemo(
     () =>
       data.reduce((max, row) => Math.max(max, row.sharePercent ?? 0), 0) || 1,
@@ -163,14 +166,14 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
             >
               Search
             </label>
-            <p id="search-help" className="text-muted-foreground text-xs">
+            <p id="search-help" className="text-xs text-muted-foreground">
               Pokémon or deck name.
             </p>
           </div>
           <div className="relative">
             <Search
               aria-hidden="true"
-              className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+              className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
             />
             <Input
               id="search-decks"
@@ -191,60 +194,58 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
                 className="absolute top-1/2 right-1 h-7 w-7 -translate-y-1/2 hover:bg-transparent"
                 onClick={() => void setFilters({ q: "" })}
               >
-                <X className="text-muted-foreground h-4 w-4" />
+                <X className="h-4 w-4 text-muted-foreground" />
               </Button>
             )}
           </div>
         </div>
 
         <div className="space-y-3">
-          <div className="space-y-1">
-            <span
-              id="min-appearance-label"
-              className="block text-sm leading-none font-semibold tracking-tight"
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <span
+                id="min-appearance-label"
+                className="block text-sm leading-none font-semibold tracking-tight"
+              >
+                Minimum appearances
+              </span>
+              <p
+                id="min-appearance-help"
+                className="text-xs text-muted-foreground"
+              >
+                {appearanceHelpText(minAppearance)}
+              </p>
+            </div>
+            <div
+              aria-hidden="true"
+              className={cn(
+                "mt-[-2px] flex h-9 min-w-[3.25rem] items-center justify-center rounded-md border px-2 font-display text-lg font-semibold tabular-nums",
+                minAppearance === DEFAULT_MIN_APPEARANCE
+                  ? "border-foil/35 bg-card text-foreground"
+                  : "border-energy/40 bg-energy/10 text-energy",
+              )}
             >
-              Minimum appearances
-            </span>
-            <p
-              id="min-appearance-help"
-              className="text-muted-foreground text-xs"
-            >
-              {minAppearance > 0
-                ? `Hide decks with fewer than ${minAppearance} appearances.`
-                : "All decks are shown."}
-            </p>
+              {minAppearance === 0 ? "Any" : `≥${minAppearance}`}
+            </div>
           </div>
-          <div className="flex items-center gap-4">
-            <Slider
-              min={0}
-              max={50}
-              step={5}
-              value={[minAppearance]}
-              onValueChange={(values) =>
-                void setFilters({
-                  min: values[0] ?? minAppearance,
-                })
-              }
-              thumbAriaLabelledBy="min-appearance-label"
-              thumbAriaDescribedBy="min-appearance-help"
-              className="flex-1"
-            />
-            <span className="bg-muted w-10 rounded-md py-1 text-center font-mono text-sm font-bold tabular-nums">
-              {minAppearance}
-            </span>
-          </div>
+          <AppearanceSlider
+            value={minAppearance}
+            onChange={(min) => void setFilters({ min })}
+            labelledBy="min-appearance-label"
+            describedBy="min-appearance-help"
+          />
         </div>
       </div>
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p
-            className="text-muted-foreground text-xs"
+            className="text-xs text-muted-foreground"
             aria-live="polite"
             aria-atomic="true"
           >
             Showing{" "}
-            <span className="text-foreground font-mono font-semibold">
+            <span className="font-mono font-semibold text-foreground">
               {formatNumber(filteredData.length)}
             </span>{" "}
             of <span className="font-mono">{formatNumber(data.length)}</span>{" "}
@@ -267,12 +268,12 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
           </div>
         </div>
 
-        <p className="text-muted-foreground flex items-center gap-1.5 text-xs md:hidden">
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
           <MoveHorizontal aria-hidden="true" className="size-3.5" />
           Swipe the table for share, matches, and win rate
         </p>
 
-        <div className="bg-card relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border md:overflow-visible">
+        <div className="relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border bg-card md:overflow-visible">
           <Table
             aria-label="Pokémon TCG Pocket deck meta statistics"
             className="min-w-[42rem] md:min-w-0"
@@ -303,7 +304,7 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
                       <TableHead
                         key={header.id}
                         className={cn(
-                          "bg-muted h-10 border-b py-2",
+                          "h-10 border-b bg-muted py-2",
                           "md:sticky md:top-14 md:z-20",
                           isDeck ? "min-w-48" : "text-center",
                           isFirst && "rounded-tl-lg",
@@ -350,10 +351,10 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
                     colSpan={tableColumns.length}
                     className="h-36 text-center"
                   >
-                    <p className="text-foreground font-medium">
+                    <p className="font-medium text-foreground">
                       No decks match these filters
                     </p>
-                    <p className="text-muted-foreground mt-1 text-sm">
+                    <p className="mt-1 text-sm text-muted-foreground">
                       Clear search or lower the appearance minimum.
                     </p>
                     <Button
