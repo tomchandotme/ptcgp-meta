@@ -34,7 +34,7 @@ export const SortableHeader = <TData, TValue>({
         align === "center" ? "mx-auto" : "-ml-3",
         isSorted && "font-semibold text-foil",
       )}
-      onClick={() => column.toggleSorting(isSorted === "asc")}
+      onClick={() => column.toggleSorting(isSorted !== "desc")}
     >
       <span>{title}</span>
       {isSorted === "desc" ? (

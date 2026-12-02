@@ -64,6 +64,9 @@ describe("parseMeta", () => {
       pokemonImages: ["https://r2.limitlesstcg.net/pokemon/gen9/miraidon.png"],
       count: 42,
       sharePercent: 12.34,
+      wins: 20,
+      losses: 10,
+      ties: 2,
       total: 32,
       winPercent: 55.6,
     });
@@ -73,6 +76,9 @@ describe("parseMeta", () => {
       deckUrl: "https://play.limitlesstcg.com/decks/palkia",
       count: 1234,
       sharePercent: 8.5,
+      wins: 5,
+      losses: 5,
+      ties: 0,
       total: 10,
       winPercent: 50,
     });
@@ -135,8 +141,33 @@ describe("parseMeta", () => {
       deck: "Hydreigon",
       count: 77,
       sharePercent: 6.56,
+      wins: 200,
+      losses: 210,
+      ties: 0,
       total: 410,
       winPercent: 49.27,
+    });
+  });
+
+  test("parses spaced Limitless scores into wins, losses, and ties", () => {
+    const html = `
+      <table>
+        <thead><tr><th>Deck</th><th>Score</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Mega Charizard Y ex Entei ex</td>
+            <td><a href="/matchups">4,221 - 3,988 - 169</a></td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+    const $ = cheerio.load(html);
+    const rows = parseMeta($);
+    expect(rows[0]).toMatchObject({
+      wins: 4221,
+      losses: 3988,
+      ties: 169,
+      total: 8378,
     });
   });
 });

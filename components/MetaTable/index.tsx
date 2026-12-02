@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ParsedMetaRow } from "@/utils/crawler";
+import type { ChampionSampleMeta, ParsedMetaRow } from "@/utils/crawler";
 import { getColumns } from "./columns";
 import { TableKey } from "./TableKey";
 import { AppearanceSlider } from "./AppearanceSlider";
@@ -43,6 +43,8 @@ const SORTABLE_COLUMNS = [
   "count",
   "sharePercent",
   "total",
+  "champPercent",
+  "topFourPercent",
   "winPercent",
 ] as const;
 
@@ -75,7 +77,13 @@ function isSortableColumn(id: string): id is SortableColumn {
   return (SORTABLE_COLUMNS as readonly string[]).includes(id);
 }
 
-export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
+export function MetaTable({
+  data,
+  championSample,
+}: {
+  data: ParsedMetaRow[];
+  championSample?: ChampionSampleMeta;
+}) {
   const [filters, setFilters] = useQueryStates(tableParsers);
   const { q: searchTerm, min: minQuery, sort, dir } = filters;
   const minAppearance = snapToAppearanceStop(minQuery);
@@ -119,8 +127,8 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
   );
 
   const tableColumns = useMemo(
-    () => getColumns(maxSharePercent),
-    [maxSharePercent],
+    () => getColumns(maxSharePercent, championSample),
+    [maxSharePercent, championSample],
   );
 
   const filteredData = useMemo(() => {
@@ -253,7 +261,7 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
           </p>
 
           <div className="flex items-center gap-1">
-            <TableKey />
+            <TableKey championSample={championSample} />
             {canClearFilters ? (
               <Button
                 variant="ghost"
@@ -270,13 +278,14 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
 
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
           <MoveHorizontal aria-hidden="true" className="size-3.5" />
-          Swipe the table for share, matches, and win rate
+          Swipe for share, record, champ, top 4, and win rate. Deck name stays
+          put.
         </p>
 
         <div className="relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border bg-card md:overflow-visible">
           <Table
             aria-label="Pokémon TCG Pocket deck meta statistics"
-            className="min-w-[42rem] md:min-w-0"
+            className="min-w-[52rem] md:min-w-0"
           >
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
@@ -305,8 +314,10 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
                         key={header.id}
                         className={cn(
                           "h-10 border-b bg-muted py-2",
-                          "md:sticky md:top-14 md:z-20",
-                          isDeck ? "min-w-48" : "text-center",
+                          "md:sticky md:top-14",
+                          isDeck
+                            ? "sticky left-0 z-30 min-w-56 border-r border-border/80 md:z-30"
+                            : "text-center md:z-20",
                           isFirst && "rounded-tl-lg",
                           isLast && "rounded-tr-lg",
                         )}
@@ -333,7 +344,14 @@ export function MetaTable({ data }: { data: ParsedMetaRow[] }) {
                         key={cell.id}
                         className={cn(
                           "py-3",
-                          cell.column.id === "deck" && "min-w-48",
+                          cell.column.id === "deck" &&
+                            "sticky left-0 z-10 min-w-56 border-r border-border/80 bg-card group-hover:bg-muted/50",
+                          cell.column.id === "deck" &&
+                            row.original.role === "champion" &&
+                            "shadow-[inset_3px_0_0_0_var(--foil)]",
+                          cell.column.id === "deck" &&
+                            row.original.role === "trap" &&
+                            "shadow-[inset_3px_0_0_0_#e11d48]",
                           cell.column.id !== "deck" && "text-center",
                         )}
                       >

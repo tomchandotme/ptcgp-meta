@@ -57,7 +57,9 @@ export default function Loading() {
                   <TableHead>Deck</TableHead>
                   <TableHead className="text-center">Count</TableHead>
                   <TableHead className="text-center">Share</TableHead>
-                  <TableHead className="text-center">Matches</TableHead>
+                  <TableHead className="text-center">Record</TableHead>
+                  <TableHead className="text-center">Champ</TableHead>
+                  <TableHead className="text-center">Top 4</TableHead>
                   <TableHead className="text-center">Win Rate</TableHead>
                 </TableRow>
               </TableHeader>
@@ -70,6 +72,7 @@ export default function Loading() {
                         <div className="space-y-1">
                           <Skeleton className="h-4 w-28" />
                           <Skeleton className="h-3 w-20" />
+                          <Skeleton className="h-3 w-16 rounded-full" />
                         </div>
                       </div>
                     </TableCell>
@@ -80,7 +83,13 @@ export default function Loading() {
                       <Skeleton className="mx-auto h-4 w-12" />
                     </TableCell>
                     <TableCell>
-                      <Skeleton className="mx-auto h-4 w-12" />
+                      <Skeleton className="mx-auto h-4 w-16" />
+                    </TableCell>
+                    <TableCell>
+                      <Skeleton className="mx-auto h-4 w-10" />
+                    </TableCell>
+                    <TableCell>
+                      <Skeleton className="mx-auto h-4 w-10" />
                     </TableCell>
                     <TableCell>
                       <Skeleton className="mx-auto h-5 w-14 rounded-full" />

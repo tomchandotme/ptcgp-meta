@@ -3,13 +3,101 @@
 import Image from "next/image";
 import { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "@/components/ui/badge";
-import { ParsedMetaRow } from "@/utils/crawler";
+import { type ChampionSampleMeta, type ParsedMetaRow } from "@/utils/crawler";
+import { getDeckRoleMeta, hasChampRate } from "@/utils/deckStats";
 import { cn, formatNumber, getWinRateTier, parseDeckName } from "@/utils/utils";
 import { SortableHeader } from "./SortableHeader";
 
+function DeckInsight({ row }: { row: ParsedMetaRow }) {
+  const role = row.role ? getDeckRoleMeta(row.role) : undefined;
+  const champBits: string[] = [];
+  if ((row.titles ?? 0) > 0) {
+    champBits.push(`${row.titles} ${row.titles === 1 ? "title" : "titles"}`);
+  } else if (
+    hasChampRate(row) &&
+    row.topFourPercent != null &&
+    row.topFourPercent >= 8
+  ) {
+    champBits.push(`${row.topFourPercent.toFixed(1)}% top 4`);
+  }
+
+  if (!role && champBits.length === 0) return null;
+
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      {role ? (
+        <span
+          className={cn(
+            "rounded-full border px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase",
+            role.chipClass,
+          )}
+        >
+          {role.label}
+        </span>
+      ) : null}
+      {champBits.map((bit) => (
+        <span
+          key={bit}
+          className="font-mono text-[10px] text-muted-foreground tabular-nums"
+        >
+          {bit}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function formatRecord(row: ParsedMetaRow): string | undefined {
+  if (row.wins == null || row.losses == null) return undefined;
+  return `${formatNumber(row.wins)}–${formatNumber(row.losses)}–${formatNumber(row.ties ?? 0)}`;
+}
+
+function finishSortValue(row: ParsedMetaRow, rate: number | undefined): number {
+  if (!hasChampRate(row) || rate == null) {
+    return Number.NEGATIVE_INFINITY;
+  }
+  return rate;
+}
+
+function FinishRateCell({
+  row,
+  rate,
+  highlight,
+  detail,
+}: {
+  row: ParsedMetaRow;
+  rate: number | undefined;
+  highlight: boolean;
+  detail: string;
+}) {
+  if (!hasChampRate(row) || rate == null) {
+    return <div className="text-center font-mono text-muted-foreground">-</div>;
+  }
+
+  return (
+    <div
+      className={cn(
+        "text-center font-mono text-sm font-medium tabular-nums",
+        highlight ? "text-foil" : "text-foreground",
+      )}
+      title={detail}
+    >
+      {rate.toFixed(1)}%<span className="sr-only">{` ${detail}`}</span>
+    </div>
+  );
+}
+
 export function getColumns(
   maxSharePercent: number,
+  championSample?: ChampionSampleMeta,
 ): ColumnDef<ParsedMetaRow>[] {
+  const sampleLabel =
+    championSample && championSample.tournaments > 0
+      ? `the last ${championSample.tournaments} events with ${championSample.minPlayers}+ players`
+      : "recent large events";
+  const champTitle = `First-place rate in ${sampleLabel}`;
+  const topFourTitle = `Top-4 rate in ${sampleLabel}`;
+
   return [
     {
       accessorKey: "deck",
@@ -62,18 +150,21 @@ export function getColumns(
                 </div>
               ))}
             </div>
-            {deckUrl ? (
-              <a
-                href={deckUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex flex-col gap-0.5 rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                {nameContent}
-              </a>
-            ) : (
-              <div className="flex flex-col gap-0.5">{nameContent}</div>
-            )}
+            <div className="min-w-0">
+              {deckUrl ? (
+                <a
+                  href={deckUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex flex-col gap-0.5 rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  {nameContent}
+                </a>
+              ) : (
+                <div className="flex flex-col gap-0.5">{nameContent}</div>
+              )}
+              <DeckInsight row={row.original} />
+            </div>
           </div>
         );
       },
@@ -131,14 +222,69 @@ export function getColumns(
     {
       accessorKey: "total",
       header: ({ column }) => (
-        <SortableHeader column={column} title="Matches" align="center" />
+        <SortableHeader column={column} title="Record" align="center" />
       ),
       cell: ({ row }) => {
-        const val = row.getValue("total");
+        const record = formatRecord(row.original);
+        const total = row.original.total;
+        if (!record) {
+          return (
+            <div className="text-center font-mono font-medium tabular-nums">
+              {typeof total === "number" ? formatNumber(total) : "-"}
+            </div>
+          );
+        }
+
         return (
-          <div className="text-center font-mono font-medium tabular-nums">
-            {typeof val === "number" ? formatNumber(val) : "-"}
+          <div
+            className="text-center font-mono text-xs font-medium tabular-nums"
+            title={
+              typeof total === "number"
+                ? `${formatNumber(total)} games`
+                : undefined
+            }
+          >
+            {record}
           </div>
+        );
+      },
+    },
+    {
+      id: "champPercent",
+      accessorFn: (row) => finishSortValue(row, row.champPercent),
+      header: ({ column }) => (
+        <SortableHeader column={column} title="Champ" align="center" />
+      ),
+      cell: ({ row }) => {
+        const original = row.original;
+        const titles = original.titles ?? 0;
+        const titleLabel = `${formatNumber(titles)} ${titles === 1 ? "title" : "titles"}`;
+        return (
+          <FinishRateCell
+            row={original}
+            rate={original.champPercent}
+            highlight={titles > 0}
+            detail={`${champTitle}. ${titleLabel} from ${formatNumber(original.sampleEntries ?? 0)} sampled entries`}
+          />
+        );
+      },
+    },
+    {
+      id: "topFourPercent",
+      accessorFn: (row) => finishSortValue(row, row.topFourPercent),
+      header: ({ column }) => (
+        <SortableHeader column={column} title="Top 4" align="center" />
+      ),
+      cell: ({ row }) => {
+        const original = row.original;
+        const topFours = original.topFours ?? 0;
+        return (
+          <FinishRateCell
+            row={original}
+            rate={original.topFourPercent}
+            highlight={false}
+            detail={`${topFourTitle}. ${formatNumber(topFours)} top-4 finishes from ${formatNumber(original.sampleEntries ?? 0)} sampled entries`}
+          />
         );
       },
     },
@@ -156,16 +302,19 @@ export function getColumns(
         }
 
         const tier = getWinRateTier(val);
+        const floor = row.original.wilsonLowerPercent;
 
         return (
           <div className="text-center font-mono">
             <Badge
               variant="outline"
               className={tier.badgeClass}
-              title={`${tier.label} · ${tier.rangeLabel} win rate`}
+              title={`${tier.label} · ${tier.rangeLabel} win rate${floor != null ? ` · ${floor.toFixed(1)}% Wilson floor` : ""}`}
             >
               {val.toFixed(1)}%
-              <span className="sr-only"> win rate, {tier.label}</span>
+              <span className="sr-only">
+                {` win rate, ${tier.label}${floor != null ? `, ${floor.toFixed(1)}% Wilson floor` : ""}`}
+              </span>
             </Badge>
           </div>
         );
