@@ -27,7 +27,7 @@ export default function Loading() {
       </div>
 
       <div className="w-full space-y-6">
-        <div className="grid gap-6 border-b pb-5 md:grid-cols-2">
+        <div className="space-y-6 border-b pb-5">
           <div className="space-y-3">
             <div className="space-y-1">
               <Skeleton className="h-4 w-16" />
@@ -35,12 +35,25 @@ export default function Loading() {
             </div>
             <Skeleton className="h-9 w-full" />
           </div>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Skeleton className="h-4 w-40" />
-              <Skeleton className="h-3 w-52" />
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Skeleton className="h-4 w-14" />
+                <Skeleton className="h-3 w-56" />
+              </div>
+              <div className="grid grid-cols-3 overflow-hidden rounded-md border">
+                <Skeleton className="h-14 rounded-none" />
+                <Skeleton className="h-14 rounded-none" />
+                <Skeleton className="h-14 rounded-none" />
+              </div>
             </div>
-            <Skeleton className="h-9 w-full" />
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Skeleton className="h-4 w-40" />
+                <Skeleton className="h-3 w-52" />
+              </div>
+              <Skeleton className="h-9 w-full" />
+            </div>
           </div>
         </div>
 
