@@ -47,7 +47,7 @@ export function FinishCutRail({
           <label
             key={cut}
             className={cn(
-              "relative flex min-h-14 cursor-pointer flex-col items-center justify-center gap-0.5 px-2 py-2 transition-colors",
+              "relative flex min-h-14 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 px-1.5 py-2 transition-colors sm:px-2",
               index === 0 && "rounded-l-md",
               last && "rounded-r-md",
               index > 0 && "border-l",

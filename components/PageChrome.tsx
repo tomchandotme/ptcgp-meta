@@ -32,7 +32,7 @@ export function PageHeader({ set }: { set?: string }) {
     <header className="mb-6 border-b pb-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.65rem] font-semibold tracking-[0.22em] text-foil uppercase">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.65rem] font-semibold tracking-[0.18em] text-foil uppercase sm:tracking-[0.22em]">
             <span>Pokémon TCG Pocket</span>
             <span aria-hidden="true" className="h-px w-5 bg-foil/50" />
             <span className="text-muted-foreground">
@@ -90,7 +90,7 @@ export function PageHeader({ set }: { set?: string }) {
 
 export function PageFooter() {
   return (
-    <footer className="mt-16 flex flex-col gap-1.5 border-t pt-6 pb-10 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+    <footer className="mt-16 flex flex-col gap-1.5 border-t pt-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
       <p>© {new Date().getFullYear()} PTCGP Meta</p>
       <p>Unofficial fan tracker · Not affiliated with The Pokémon Company.</p>
     </footer>
