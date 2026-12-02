@@ -59,6 +59,7 @@ export default function Loading() {
                   <TableHead className="text-center">Share</TableHead>
                   <TableHead className="text-center">Record</TableHead>
                   <TableHead className="text-center">Champ</TableHead>
+                  <TableHead className="text-center">Top 4</TableHead>
                   <TableHead className="text-center">Win Rate</TableHead>
                 </TableRow>
               </TableHeader>
@@ -83,6 +84,9 @@ export default function Loading() {
                     </TableCell>
                     <TableCell>
                       <Skeleton className="mx-auto h-4 w-16" />
+                    </TableCell>
+                    <TableCell>
+                      <Skeleton className="mx-auto h-4 w-10" />
                     </TableCell>
                     <TableCell>
                       <Skeleton className="mx-auto h-4 w-10" />

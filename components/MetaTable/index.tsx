@@ -44,6 +44,7 @@ const SORTABLE_COLUMNS = [
   "sharePercent",
   "total",
   "champPercent",
+  "topFourPercent",
   "winPercent",
 ] as const;
 
@@ -277,14 +278,14 @@ export function MetaTable({
 
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
           <MoveHorizontal aria-hidden="true" className="size-3.5" />
-          Swipe for share, record, champ rate, and win rate. Deck name stays
+          Swipe for share, record, champ, top 4, and win rate. Deck name stays
           put.
         </p>
 
         <div className="relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border bg-card md:overflow-visible">
           <Table
             aria-label="Pokémon TCG Pocket deck meta statistics"
-            className="min-w-[48rem] md:min-w-0"
+            className="min-w-[52rem] md:min-w-0"
           >
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (

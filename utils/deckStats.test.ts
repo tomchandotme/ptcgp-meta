@@ -97,13 +97,15 @@ describe("enrichMetaRows", () => {
       new Map([
         [
           "Dedenne ex Indeedee ex",
-          { titles: 2, topCuts: 8, sampleEntries: 53 },
+          { titles: 2, topFours: 5, topCuts: 8, sampleEntries: 53 },
         ],
       ]),
     );
 
     expect(row?.titles).toBe(2);
+    expect(row?.topFours).toBe(5);
     expect(row?.champPercent).toBeCloseTo(3.77, 2);
+    expect(row?.topFourPercent).toBeCloseTo(9.43, 2);
     expect(row?.conversionPercent).toBeCloseTo(15.09, 2);
     expect(row?.role).toBe("champion");
     expect(row?.wilsonLowerPercent).toBeGreaterThan(50);
@@ -114,6 +116,7 @@ describe("enrichMetaRows", () => {
     const [row] = enrichMetaRows([base({ deck: "One-off" })]);
     expect(row?.titles).toBeUndefined();
     expect(row?.champPercent).toBeUndefined();
+    expect(row?.topFourPercent).toBeUndefined();
     expect(hasChampRate(row!)).toBe(false);
   });
 });

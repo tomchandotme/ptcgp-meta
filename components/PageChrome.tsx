@@ -54,7 +54,7 @@ export function PageHeader({ set }: { set?: string }) {
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
             {statsText ? (
               <>
-                Deck shares, win rates, and recent title rates across{" "}
+                Deck shares, win rates, and recent title and top-4 rates across{" "}
                 {statsText}.
               </>
             ) : info?.description ? (

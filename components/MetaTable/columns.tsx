@@ -15,10 +15,10 @@ function DeckInsight({ row }: { row: ParsedMetaRow }) {
     champBits.push(`${row.titles} ${row.titles === 1 ? "title" : "titles"}`);
   } else if (
     hasChampRate(row) &&
-    row.conversionPercent != null &&
-    row.conversionPercent >= 10
+    row.topFourPercent != null &&
+    row.topFourPercent >= 8
   ) {
-    champBits.push(`${row.conversionPercent.toFixed(0)}% top 8`);
+    champBits.push(`${row.topFourPercent.toFixed(1)}% top 4`);
   }
 
   if (!role && champBits.length === 0) return null;
@@ -52,21 +52,51 @@ function formatRecord(row: ParsedMetaRow): string | undefined {
   return `${formatNumber(row.wins)}–${formatNumber(row.losses)}–${formatNumber(row.ties ?? 0)}`;
 }
 
-function champSortValue(row: ParsedMetaRow): number {
-  if (!hasChampRate(row) || row.champPercent == null) {
+function finishSortValue(row: ParsedMetaRow, rate: number | undefined): number {
+  if (!hasChampRate(row) || rate == null) {
     return Number.NEGATIVE_INFINITY;
   }
-  return row.champPercent;
+  return rate;
+}
+
+function FinishRateCell({
+  row,
+  rate,
+  highlight,
+  detail,
+}: {
+  row: ParsedMetaRow;
+  rate: number | undefined;
+  highlight: boolean;
+  detail: string;
+}) {
+  if (!hasChampRate(row) || rate == null) {
+    return <div className="text-center font-mono text-muted-foreground">-</div>;
+  }
+
+  return (
+    <div
+      className={cn(
+        "text-center font-mono text-sm font-medium tabular-nums",
+        highlight ? "text-foil" : "text-foreground",
+      )}
+      title={detail}
+    >
+      {rate.toFixed(1)}%<span className="sr-only">{` ${detail}`}</span>
+    </div>
+  );
 }
 
 export function getColumns(
   maxSharePercent: number,
   championSample?: ChampionSampleMeta,
 ): ColumnDef<ParsedMetaRow>[] {
-  const champTitle =
+  const sampleLabel =
     championSample && championSample.tournaments > 0
-      ? `First-place rate in the last ${championSample.tournaments} events with ${championSample.minPlayers}+ players`
-      : "First-place rate in recent large events";
+      ? `the last ${championSample.tournaments} events with ${championSample.minPlayers}+ players`
+      : "recent large events";
+  const champTitle = `First-place rate in ${sampleLabel}`;
+  const topFourTitle = `Top-4 rate in ${sampleLabel}`;
 
   return [
     {
@@ -221,37 +251,40 @@ export function getColumns(
     },
     {
       id: "champPercent",
-      accessorFn: champSortValue,
+      accessorFn: (row) => finishSortValue(row, row.champPercent),
       header: ({ column }) => (
         <SortableHeader column={column} title="Champ" align="center" />
       ),
       cell: ({ row }) => {
         const original = row.original;
-        if (!hasChampRate(original) || original.champPercent == null) {
-          return (
-            <div className="text-center font-mono text-muted-foreground">-</div>
-          );
-        }
-
         const titles = original.titles ?? 0;
         const titleLabel = `${formatNumber(titles)} ${titles === 1 ? "title" : "titles"}`;
-        const cut =
-          original.conversionPercent != null
-            ? `${original.conversionPercent.toFixed(0)}% top 8`
-            : undefined;
-        const detail = `${champTitle}. ${titleLabel} from ${formatNumber(original.sampleEntries ?? 0)} sampled entries${cut ? `. ${cut}` : ""}`;
-
         return (
-          <div
-            className={cn(
-              "text-center font-mono text-sm font-medium tabular-nums",
-              titles > 0 ? "text-foil" : "text-foreground",
-            )}
-            title={detail}
-          >
-            {original.champPercent.toFixed(1)}%
-            <span className="sr-only">{` ${detail}`}</span>
-          </div>
+          <FinishRateCell
+            row={original}
+            rate={original.champPercent}
+            highlight={titles > 0}
+            detail={`${champTitle}. ${titleLabel} from ${formatNumber(original.sampleEntries ?? 0)} sampled entries`}
+          />
+        );
+      },
+    },
+    {
+      id: "topFourPercent",
+      accessorFn: (row) => finishSortValue(row, row.topFourPercent),
+      header: ({ column }) => (
+        <SortableHeader column={column} title="Top 4" align="center" />
+      ),
+      cell: ({ row }) => {
+        const original = row.original;
+        const topFours = original.topFours ?? 0;
+        return (
+          <FinishRateCell
+            row={original}
+            rate={original.topFourPercent}
+            highlight={false}
+            detail={`${topFourTitle}. ${formatNumber(topFours)} top-4 finishes from ${formatNumber(original.sampleEntries ?? 0)} sampled entries`}
+          />
         );
       },
     },

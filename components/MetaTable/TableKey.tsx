@@ -10,10 +10,10 @@ export function TableKey({
 }: {
   championSample?: ChampionSampleMeta;
 }) {
-  const champDescription =
+  const sampleClause =
     championSample && championSample.tournaments > 0
-      ? `First-place rate in the last ${championSample.tournaments} events with ${championSample.minPlayers}+ players (titles ÷ entries).`
-      : "First-place rate in recent large events (titles ÷ entries in that sample).";
+      ? `the last ${championSample.tournaments} events with ${championSample.minPlayers}+ players`
+      : "recent large events";
 
   const columnHelp = [
     { term: "Count", description: "Times this deck list was registered." },
@@ -22,7 +22,14 @@ export function TableKey({
       term: "Record",
       description: "Wins–losses–ties from Limitless score.",
     },
-    { term: "Champ", description: champDescription },
+    {
+      term: "Champ",
+      description: `First-place rate in ${sampleClause} (titles ÷ entries).`,
+    },
+    {
+      term: "Top 4",
+      description: `Top-4 finish rate in ${sampleClause} (top 4 ÷ entries).`,
+    },
     {
       term: "Win rate",
       description:

@@ -5,12 +5,14 @@ const STANDINGS_URL = (id: string) =>
 
 export const CHAMPION_SAMPLE_SIZE = 16;
 export const CHAMPION_MIN_PLAYERS = 32;
+export const CHAMPION_TOP_FOUR = 4;
 export const CHAMPION_TOP_CUT = 8;
 const CHAMPION_FETCH_TIMEOUT_MS = 5_000;
 const CHAMPION_CONCURRENCY = 6;
 
 export interface ChampionTally {
   titles: number;
+  topFours: number;
   topCuts: number;
   sampleEntries: number;
 }
@@ -74,7 +76,7 @@ async function mapLimit<T, R>(
 }
 
 export function emptyChampionTally(): ChampionTally {
-  return { titles: 0, topCuts: 0, sampleEntries: 0 };
+  return { titles: 0, topFours: 0, topCuts: 0, sampleEntries: 0 };
 }
 
 export function tallyStandings(
@@ -89,6 +91,13 @@ export function tallyStandings(
     current.sampleEntries += 1;
     const placing = player.placing;
     if (placing === 1) current.titles += 1;
+    if (
+      typeof placing === "number" &&
+      placing > 0 &&
+      placing <= CHAMPION_TOP_FOUR
+    ) {
+      current.topFours += 1;
+    }
     if (
       typeof placing === "number" &&
       placing > 0 &&

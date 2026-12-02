@@ -19,20 +19,41 @@ describe("tallyStandings", () => {
 
     expect(byDeck.get("Hoopa ex Mega Absol ex")).toEqual({
       titles: 1,
+      topFours: 1,
       topCuts: 2,
       sampleEntries: 3,
     });
     expect(byDeck.get("Suicune ex Baxcalibur")).toEqual({
       titles: 0,
+      topFours: 1,
       topCuts: 1,
       sampleEntries: 1,
     });
     expect(byDeck.get("Entei ex Charizard")).toEqual({
       titles: 1,
+      topFours: 1,
       topCuts: 1,
       sampleEntries: 1,
     });
     expect(byDeck.size).toBe(3);
+  });
+
+  test("counts a 4th-place finish as top 4, not a title", () => {
+    const byDeck = new Map<string, ChampionTally>();
+    tallyStandings(
+      [
+        { placing: 4, deck: { name: "Magnezone Miraidon ex" } },
+        { placing: 5, deck: { name: "Magnezone Miraidon ex" } },
+      ],
+      byDeck,
+    );
+
+    expect(byDeck.get("Magnezone Miraidon ex")).toEqual({
+      titles: 0,
+      topFours: 1,
+      topCuts: 2,
+      sampleEntries: 2,
+    });
   });
 
   test("accumulates across tournaments on the same map", () => {
@@ -51,6 +72,7 @@ describe("tallyStandings", () => {
 
     expect(byDeck.get("Vespiquen ex Shuckle ex")).toEqual({
       titles: 1,
+      topFours: 1,
       topCuts: 2,
       sampleEntries: 3,
     });

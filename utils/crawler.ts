@@ -35,9 +35,11 @@ export interface ParsedMetaRow {
   wilsonLowerPercent?: number;
   role?: DeckRole;
   titles?: number;
+  topFours?: number;
   topCuts?: number;
   sampleEntries?: number;
   champPercent?: number;
+  topFourPercent?: number;
   conversionPercent?: number;
 }
 

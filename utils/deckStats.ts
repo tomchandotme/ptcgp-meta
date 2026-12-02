@@ -119,24 +119,23 @@ export function enrichMetaRows(
 
     const sampleEntries = champ?.sampleEntries;
     const titles = champ?.titles;
+    const topFours = champ?.topFours;
     const topCuts = champ?.topCuts;
-    const champPercent =
-      sampleEntries != null && sampleEntries > 0 && titles != null
-        ? roundPct((100 * titles) / sampleEntries)
-        : undefined;
-    const conversionPercent =
-      sampleEntries != null && sampleEntries > 0 && topCuts != null
-        ? roundPct((100 * topCuts) / sampleEntries)
+    const rate = (count: number | undefined) =>
+      sampleEntries != null && sampleEntries > 0 && count != null
+        ? roundPct((100 * count) / sampleEntries)
         : undefined;
 
     const merged: ParsedMetaRow = {
       ...row,
       wilsonLowerPercent,
       titles,
+      topFours,
       topCuts,
       sampleEntries,
-      champPercent,
-      conversionPercent,
+      champPercent: rate(titles),
+      topFourPercent: rate(topFours),
+      conversionPercent: rate(topCuts),
     };
     merged.role = classifyRole(merged);
     return merged;
