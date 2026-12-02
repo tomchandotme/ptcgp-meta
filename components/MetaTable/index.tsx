@@ -32,11 +32,19 @@ import type { ChampionSampleMeta, ParsedMetaRow } from "@/utils/crawler";
 import { getColumns } from "./columns";
 import { TableKey } from "./TableKey";
 import { AppearanceSlider } from "./AppearanceSlider";
+import { FinishCutRail } from "./FinishCutRail";
 import {
   DEFAULT_MIN_APPEARANCE,
   appearanceHelpText,
   snapToAppearanceStop,
 } from "./appearanceStops";
+import {
+  DEFAULT_FINISH_CUT,
+  FINISH_CUTS,
+  countFinishCuts,
+  finishHelpText,
+  matchesTableFilters,
+} from "./tableFilters";
 import { cn, formatNumber, parseDeckName } from "@/utils/utils";
 
 const SORTABLE_COLUMNS = [
@@ -71,6 +79,9 @@ const tableParsers = {
   dir: parseAsStringLiteral(["asc", "desc"] as const)
     .withDefault(DEFAULT_SORT_DIR)
     .withOptions({ clearOnDefault: true, history: "replace" }),
+  cut: parseAsStringLiteral(FINISH_CUTS)
+    .withDefault(DEFAULT_FINISH_CUT)
+    .withOptions({ clearOnDefault: true, history: "replace" }),
 };
 
 function isSortableColumn(id: string): id is SortableColumn {
@@ -85,7 +96,7 @@ export function MetaTable({
   championSample?: ChampionSampleMeta;
 }) {
   const [filters, setFilters] = useQueryStates(tableParsers);
-  const { q: searchTerm, min: minQuery, sort, dir } = filters;
+  const { q: searchTerm, min: minQuery, sort, dir, cut } = filters;
   const minAppearance = snapToAppearanceStop(minQuery);
 
   const sorting = useMemo<SortingState>(
@@ -131,16 +142,28 @@ export function MetaTable({
     [maxSharePercent, championSample],
   );
 
-  const filteredData = useMemo(() => {
-    const query = searchTerm.trim().toLowerCase();
+  const filterState = useMemo(
+    () => ({
+      query: searchTerm,
+      minAppearance,
+      cut,
+    }),
+    [cut, minAppearance, searchTerm],
+  );
 
-    return data.filter((row) => {
-      const matchesAppearance = (row.count ?? 0) >= minAppearance;
-      const matchesSearch =
-        query === "" || row.deck.toLowerCase().includes(query);
-      return matchesAppearance && matchesSearch;
-    });
-  }, [data, minAppearance, searchTerm]);
+  const filteredData = useMemo(
+    () => data.filter((row) => matchesTableFilters(row, filterState)),
+    [data, filterState],
+  );
+
+  const finishCounts = useMemo(
+    () =>
+      countFinishCuts(data, {
+        query: searchTerm,
+        minAppearance,
+      }),
+    [data, minAppearance, searchTerm],
+  );
 
   const table = useReactTable({
     data: filteredData,
@@ -155,17 +178,21 @@ export function MetaTable({
 
   const hasRows = table.getRowModel().rows.length > 0;
   const hasSearch = searchTerm.trim() !== "";
-  const canClearFilters = hasSearch || minAppearance !== DEFAULT_MIN_APPEARANCE;
+  const canClearFilters =
+    hasSearch ||
+    minAppearance !== DEFAULT_MIN_APPEARANCE ||
+    cut !== DEFAULT_FINISH_CUT;
 
   const clearFilters = () =>
     void setFilters({
       q: "",
       min: DEFAULT_MIN_APPEARANCE,
+      cut: DEFAULT_FINISH_CUT,
     });
 
   return (
     <div className="w-full space-y-6">
-      <div className="grid gap-6 border-b pb-5 md:grid-cols-2">
+      <div className="space-y-6 border-b pb-5">
         <div className="space-y-3">
           <div className="space-y-1">
             <label
@@ -208,40 +235,63 @@ export function MetaTable({
           </div>
         </div>
 
-        <div className="space-y-3">
-          <div className="flex items-start justify-between gap-3">
+        <div className="grid gap-6 md:grid-cols-2">
+          <div className="space-y-3">
             <div className="space-y-1">
               <span
-                id="min-appearance-label"
+                id="finish-cut-label"
                 className="block text-sm leading-none font-semibold tracking-tight"
               >
-                Minimum appearances
+                Finish
               </span>
-              <p
-                id="min-appearance-help"
-                className="text-xs text-muted-foreground"
-              >
-                {appearanceHelpText(minAppearance)}
+              <p id="finish-cut-help" className="text-xs text-muted-foreground">
+                {finishHelpText(cut)}
               </p>
             </div>
-            <div
-              aria-hidden="true"
-              className={cn(
-                "mt-[-2px] flex h-9 min-w-[3.25rem] items-center justify-center rounded-md border px-2 font-display text-lg font-semibold tabular-nums",
-                minAppearance === DEFAULT_MIN_APPEARANCE
-                  ? "border-foil/35 bg-card text-foreground"
-                  : "border-energy/40 bg-energy/10 text-energy",
-              )}
-            >
-              {minAppearance === 0 ? "Any" : `≥${minAppearance}`}
-            </div>
+            <FinishCutRail
+              value={cut}
+              onChange={(next) => void setFilters({ cut: next })}
+              counts={finishCounts}
+              labelledBy="finish-cut-label"
+              describedBy="finish-cut-help"
+            />
           </div>
-          <AppearanceSlider
-            value={minAppearance}
-            onChange={(min) => void setFilters({ min })}
-            labelledBy="min-appearance-label"
-            describedBy="min-appearance-help"
-          />
+
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <span
+                  id="min-appearance-label"
+                  className="block text-sm leading-none font-semibold tracking-tight"
+                >
+                  Minimum appearances
+                </span>
+                <p
+                  id="min-appearance-help"
+                  className="text-xs text-muted-foreground"
+                >
+                  {appearanceHelpText(minAppearance)}
+                </p>
+              </div>
+              <div
+                aria-hidden="true"
+                className={cn(
+                  "mt-[-2px] flex h-9 min-w-[3.25rem] items-center justify-center rounded-md border px-2 font-display text-lg font-semibold tabular-nums",
+                  minAppearance === DEFAULT_MIN_APPEARANCE
+                    ? "border-foil/35 bg-card text-foreground"
+                    : "border-energy/40 bg-energy/10 text-energy",
+                )}
+              >
+                {minAppearance === 0 ? "Any" : `≥${minAppearance}`}
+              </div>
+            </div>
+            <AppearanceSlider
+              value={minAppearance}
+              onChange={(min) => void setFilters({ min })}
+              labelledBy="min-appearance-label"
+              describedBy="min-appearance-help"
+            />
+          </div>
         </div>
       </div>
 
@@ -373,13 +423,20 @@ export function MetaTable({
                       No decks match these filters
                     </p>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      Clear search or lower the appearance minimum.
+                      Clear search, lower the appearance minimum, or show every
+                      finish.
                     </p>
                     <Button
                       variant="outline"
                       size="sm"
                       className="mt-4"
-                      onClick={() => void setFilters({ q: "", min: 0 })}
+                      onClick={() =>
+                        void setFilters({
+                          q: "",
+                          min: 0,
+                          cut: DEFAULT_FINISH_CUT,
+                        })
+                      }
                     >
                       Show all decks
                     </Button>
