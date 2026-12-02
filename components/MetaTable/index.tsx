@@ -192,7 +192,7 @@ export function MetaTable({
 
   return (
     <div className="w-full space-y-6">
-      <div className="space-y-6 border-b pb-5">
+      <div className="space-y-4 border-b pb-5 md:space-y-6">
         <div className="space-y-3">
           <div className="space-y-1">
             <label
@@ -219,7 +219,7 @@ export function MetaTable({
               aria-describedby="search-help"
               autoComplete="off"
               spellCheck={false}
-              className="pr-9 pl-9"
+              className="min-w-0 pr-9 pl-9 placeholder:truncate"
             />
             {searchTerm && (
               <Button
@@ -235,7 +235,7 @@ export function MetaTable({
           </div>
         </div>
 
-        <div className="grid gap-6 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2 md:gap-6">
           <div className="space-y-3">
             <div className="space-y-1">
               <span
@@ -296,9 +296,9 @@ export function MetaTable({
       </div>
 
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <p
-            className="text-xs text-muted-foreground"
+            className="min-w-0 text-xs text-muted-foreground"
             aria-live="polite"
             aria-atomic="true"
           >
@@ -310,13 +310,13 @@ export function MetaTable({
             decks
           </p>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <TableKey championSample={championSample} />
             {canClearFilters ? (
               <Button
                 variant="ghost"
                 size="sm"
-                className="-mr-2 h-8 gap-1.5 px-2 text-xs"
+                className="h-8 gap-1.5 px-2 text-xs"
                 onClick={clearFilters}
               >
                 <RotateCcw aria-hidden="true" />
@@ -326,10 +326,12 @@ export function MetaTable({
           </div>
         </div>
 
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
-          <MoveHorizontal aria-hidden="true" className="size-3.5" />
-          Swipe for share, record, champ, top 4, and win rate. Deck name stays
-          put.
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground md:hidden">
+          <MoveHorizontal
+            aria-hidden="true"
+            className="mt-0.5 size-3.5 shrink-0"
+          />
+          <span>Swipe for more columns. Deck name stays put.</span>
         </p>
 
         <div className="relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border bg-card md:overflow-visible">
@@ -366,7 +368,7 @@ export function MetaTable({
                           "h-10 border-b bg-muted py-2",
                           "md:sticky md:top-14",
                           isDeck
-                            ? "sticky left-0 z-30 min-w-56 border-r border-border/80 md:z-30"
+                            ? "sticky left-0 z-20 min-w-48 border-r border-border/80 sm:min-w-56 md:z-30"
                             : "text-center md:z-20",
                           isFirst && "rounded-tl-lg",
                           isLast && "rounded-tr-lg",
@@ -395,7 +397,7 @@ export function MetaTable({
                         className={cn(
                           "py-3",
                           cell.column.id === "deck" &&
-                            "sticky left-0 z-10 min-w-56 border-r border-border/80 bg-card group-hover:bg-muted/50",
+                            "sticky left-0 z-10 min-w-48 border-r border-border/80 bg-card group-hover:bg-muted/50 sm:min-w-56",
                           cell.column.id === "deck" &&
                             row.original.role === "champion" &&
                             "shadow-[inset_3px_0_0_0_var(--foil)]",

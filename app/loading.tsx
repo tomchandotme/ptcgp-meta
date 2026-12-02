@@ -63,8 +63,8 @@ export default function Loading() {
             <Skeleton className="h-7 w-24" />
           </div>
 
-          <div className="overflow-hidden rounded-lg border bg-card">
-            <Table>
+          <div className="overflow-x-auto rounded-lg border bg-card">
+            <Table className="min-w-[52rem]">
               <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead>Deck</TableHead>
