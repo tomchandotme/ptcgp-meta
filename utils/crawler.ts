@@ -1,4 +1,6 @@
 import * as cheerio from "cheerio";
+import { loadChampionSample, type ChampionSampleMeta } from "@/utils/champions";
+import { enrichMetaRows, type DeckRole } from "@/utils/deckStats";
 
 const META_SITE_URL = "https://play.limitlesstcg.com/decks?game=POCKET";
 const FETCH_TIMEOUT_MS = 15_000;
@@ -26,8 +28,20 @@ export interface ParsedMetaRow {
   count?: number;
   sharePercent?: number; // 0..100
   total?: number;
+  wins?: number;
+  losses?: number;
+  ties?: number;
   winPercent?: number; // 0..100
+  wilsonLowerPercent?: number;
+  role?: DeckRole;
+  titles?: number;
+  topCuts?: number;
+  sampleEntries?: number;
+  champPercent?: number;
+  conversionPercent?: number;
 }
+
+export type { ChampionSampleMeta };
 
 type CheerioRoot = cheerio.CheerioAPI;
 
@@ -132,9 +146,12 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
         const scoreText = ($scoreA.text() || $scoreCell.text()).trim();
         if (scoreText) {
           const parts = scoreText.split("-").map((s) => s.trim());
-          const wins = parseInt(parts[0] ?? "0", 10) || 0;
-          const losses = parseInt(parts[1] ?? "0", 10) || 0;
-          const ties = parseInt(parts[2] ?? "0", 10) || 0;
+          const wins = parseInt((parts[0] ?? "0").replace(/,/g, ""), 10) || 0;
+          const losses = parseInt((parts[1] ?? "0").replace(/,/g, ""), 10) || 0;
+          const ties = parseInt((parts[2] ?? "0").replace(/,/g, ""), 10) || 0;
+          out.wins = wins;
+          out.losses = losses;
+          out.ties = ties;
           out.total = wins + losses + ties;
         }
       }
@@ -194,7 +211,32 @@ export const parsePageHtml = (
 export const getPageData = async (): Promise<{
   rows: ParsedMetaRow[];
   set: string | undefined;
+  championSample?: ChampionSampleMeta;
 }> => {
-  const rawHtml = await fetchHtml();
-  return parsePageHtml(rawHtml);
+  const [rawHtml, championSampleData] = await Promise.all([
+    fetchHtml(),
+    loadChampionSample().catch((error) => {
+      console.error("Champion sample error:", error);
+      return null;
+    }),
+  ]);
+
+  const parsed = parsePageHtml(rawHtml);
+  const championByDeck =
+    championSampleData && championSampleData.tournaments > 0
+      ? championSampleData.byDeck
+      : undefined;
+  const championSample =
+    championSampleData && championSampleData.tournaments > 0
+      ? {
+          tournaments: championSampleData.tournaments,
+          minPlayers: championSampleData.minPlayers,
+        }
+      : undefined;
+
+  return {
+    rows: enrichMetaRows(parsed.rows, championByDeck),
+    set: parsed.set,
+    championSample,
+  };
 };

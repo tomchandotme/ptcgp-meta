@@ -1,16 +1,35 @@
 "use client";
 
 import { Info } from "lucide-react";
+import type { ChampionSampleMeta } from "@/utils/crawler";
+import { DECK_ROLES } from "@/utils/deckStats";
 import { WIN_RATE_TIERS, cn } from "@/utils/utils";
 
-const COLUMN_HELP = [
-  { term: "Count", description: "Times this deck list was registered." },
-  { term: "Share", description: "Percentage of all registered decks." },
-  { term: "Matches", description: "Total games played (wins, losses, ties)." },
-  { term: "Win rate", description: "Games won, coloured by performance tier." },
-];
+export function TableKey({
+  championSample,
+}: {
+  championSample?: ChampionSampleMeta;
+}) {
+  const champDescription =
+    championSample && championSample.tournaments > 0
+      ? `First-place rate in the last ${championSample.tournaments} events with ${championSample.minPlayers}+ players (titles ÷ entries).`
+      : "First-place rate in recent large events (titles ÷ entries in that sample).";
 
-export function TableKey() {
+  const columnHelp = [
+    { term: "Count", description: "Times this deck list was registered." },
+    { term: "Share", description: "Percentage of all registered decks." },
+    {
+      term: "Record",
+      description: "Wins–losses–ties from Limitless score.",
+    },
+    { term: "Champ", description: champDescription },
+    {
+      term: "Win rate",
+      description:
+        "Games won, coloured by tier. Hover the badge for the 95% Wilson floor.",
+    },
+  ];
+
   return (
     <details className="group relative">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors group-open:bg-accent group-open:text-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
@@ -18,13 +37,13 @@ export function TableKey() {
         Table key
       </summary>
 
-      <div className="absolute right-0 z-30 mt-2 w-72 rounded-lg border bg-card p-3 text-card-foreground shadow-lg">
+      <div className="absolute right-0 z-30 mt-2 max-h-[min(24rem,calc(100dvh-6rem))] w-80 overflow-y-auto rounded-lg border bg-card p-3 text-card-foreground shadow-lg">
         <p className="font-display text-sm font-semibold tracking-tight">
           How to read this table
         </p>
 
         <dl className="mt-2 space-y-1.5">
-          {COLUMN_HELP.map(({ term, description }) => (
+          {columnHelp.map(({ term, description }) => (
             <div
               key={term}
               className="grid grid-cols-[4.5rem_1fr] items-baseline gap-2"
@@ -38,6 +57,33 @@ export function TableKey() {
             </div>
           ))}
         </dl>
+
+        <div className="mt-3 border-t pt-2.5">
+          <p className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
+            Row tags
+          </p>
+          <ul className="mt-1.5 grid gap-1.5">
+            {DECK_ROLES.map((role) => (
+              <li key={role.id} className="flex items-start gap-2 text-[11px]">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "mt-1 size-2 shrink-0 rounded-full",
+                    role.swatchClass,
+                  )}
+                />
+                <span>
+                  <span className="font-medium text-foreground">
+                    {role.label}
+                  </span>
+                  <span className="block text-muted-foreground">
+                    {role.description}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
 
         <div className="mt-3 border-t pt-2.5">
           <p className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">

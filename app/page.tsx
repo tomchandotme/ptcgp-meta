@@ -4,7 +4,7 @@ import { PageFooter, PageHeader, PageShell } from "@/components/PageChrome";
 import { ReloadButton } from "@/components/ReloadButton";
 
 export default async function Home() {
-  const { rows: data, set: currentSet } = await getPageData();
+  const { rows: data, set: currentSet, championSample } = await getPageData();
 
   if (!data || data.length === 0) {
     return (
@@ -34,7 +34,7 @@ export default async function Home() {
     <PageShell>
       <PageHeader set={currentSet} />
 
-      <MetaTable data={data} />
+      <MetaTable data={data} championSample={championSample} />
 
       <PageFooter />
     </PageShell>
