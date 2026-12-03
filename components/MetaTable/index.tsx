@@ -29,7 +29,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import type { ChampionSampleMeta, ParsedMetaRow } from "@/utils/crawler";
-import { getColumns } from "./columns";
+import { getColumns, getRecordLanes } from "./columns";
 import { TableKey } from "./TableKey";
 import { AppearanceSlider } from "./AppearanceSlider";
 import { FinishCutRail } from "./FinishCutRail";
@@ -137,9 +137,11 @@ export function MetaTable({
     [data],
   );
 
+  const recordLanes = useMemo(() => getRecordLanes(data), [data]);
+
   const tableColumns = useMemo(
-    () => getColumns(maxSharePercent, championSample),
-    [maxSharePercent, championSample],
+    () => getColumns(maxSharePercent, championSample, recordLanes),
+    [maxSharePercent, championSample, recordLanes],
   );
 
   const filterState = useMemo(
@@ -405,6 +407,7 @@ export function MetaTable({
                             row.original.role === "trap" &&
                             "shadow-[inset_3px_0_0_0_#e11d48]",
                           cell.column.id !== "deck" && "text-center",
+                          cell.column.id === "total" && "whitespace-nowrap",
                         )}
                       >
                         {flexRender(

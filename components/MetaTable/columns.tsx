@@ -47,9 +47,94 @@ function DeckInsight({ row }: { row: ParsedMetaRow }) {
   );
 }
 
-function formatRecord(row: ParsedMetaRow): string | undefined {
-  if (row.wins == null || row.losses == null) return undefined;
-  return `${formatNumber(row.wins)}–${formatNumber(row.losses)}–${formatNumber(row.ties ?? 0)}`;
+export interface RecordLanes {
+  wins: number;
+  losses: number;
+  ties: number;
+}
+
+const DEFAULT_RECORD_LANES: RecordLanes = { wins: 5, losses: 5, ties: 3 };
+
+function figureCh(value: number | undefined, min: number): number {
+  if (value == null) return min;
+  return Math.max(min, formatNumber(value).length);
+}
+
+/** Digit-lane widths so 9 and 2,153 share a box-score grid. */
+export function getRecordLanes(rows: ParsedMetaRow[]): RecordLanes {
+  let wins = 2;
+  let losses = 2;
+  let ties = 1;
+  for (const row of rows) {
+    wins = figureCh(row.wins, wins);
+    losses = figureCh(row.losses, losses);
+    ties = figureCh(row.ties, ties);
+  }
+  return { wins, losses, ties };
+}
+
+function RecordFigure({
+  value,
+  widthCh,
+  muted,
+}: {
+  value: number;
+  widthCh: number;
+  muted?: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "inline-block shrink-0 text-right",
+        muted ? "text-muted-foreground/70" : "font-medium",
+      )}
+      style={{ width: `${widthCh}ch` }}
+    >
+      {formatNumber(value)}
+    </span>
+  );
+}
+
+function RecordCell({
+  row,
+  lanes,
+}: {
+  row: ParsedMetaRow;
+  lanes: RecordLanes;
+}) {
+  const { wins, losses, total } = row;
+  const ties = row.ties ?? 0;
+
+  if (wins == null || losses == null) {
+    return (
+      <div className="text-center font-mono font-medium tabular-nums">
+        {typeof total === "number" ? formatNumber(total) : "-"}
+      </div>
+    );
+  }
+
+  const games = total ?? wins + losses + ties;
+
+  return (
+    <div
+      className="mx-auto flex w-max items-baseline font-mono text-sm tabular-nums"
+      title={`${formatNumber(games)} games`}
+    >
+      <span className="sr-only">
+        {`${formatNumber(wins)} wins, ${formatNumber(losses)} losses, ${formatNumber(ties)} ties`}
+      </span>
+      <RecordFigure value={wins} widthCh={lanes.wins} />
+      <span aria-hidden="true" className="text-muted-foreground/35">
+        –
+      </span>
+      <RecordFigure value={losses} widthCh={lanes.losses} />
+      <span aria-hidden="true" className="text-muted-foreground/35">
+        –
+      </span>
+      <RecordFigure value={ties} widthCh={lanes.ties} muted />
+    </div>
+  );
 }
 
 function finishSortValue(row: ParsedMetaRow, rate: number | undefined): number {
@@ -90,6 +175,7 @@ function FinishRateCell({
 export function getColumns(
   maxSharePercent: number,
   championSample?: ChampionSampleMeta,
+  recordLanes: RecordLanes = DEFAULT_RECORD_LANES,
 ): ColumnDef<ParsedMetaRow>[] {
   const sampleLabel =
     championSample && championSample.tournaments > 0
@@ -224,30 +310,7 @@ export function getColumns(
       header: ({ column }) => (
         <SortableHeader column={column} title="Record" align="center" />
       ),
-      cell: ({ row }) => {
-        const record = formatRecord(row.original);
-        const total = row.original.total;
-        if (!record) {
-          return (
-            <div className="text-center font-mono font-medium tabular-nums">
-              {typeof total === "number" ? formatNumber(total) : "-"}
-            </div>
-          );
-        }
-
-        return (
-          <div
-            className="text-center font-mono text-xs font-medium tabular-nums"
-            title={
-              typeof total === "number"
-                ? `${formatNumber(total)} games`
-                : undefined
-            }
-          >
-            {record}
-          </div>
-        );
-      },
+      cell: ({ row }) => <RecordCell row={row.original} lanes={recordLanes} />,
     },
     {
       id: "champPercent",
