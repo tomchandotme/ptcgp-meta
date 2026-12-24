@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   SortingState,
   Updater,
@@ -29,10 +29,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import type { ChampionSampleMeta, ParsedMetaRow } from "@/utils/crawler";
+import { DECK_ROLES } from "@/utils/deckStats";
 import { getColumns, getRecordLanes } from "./columns";
 import { TableKey } from "./TableKey";
 import { AppearanceSlider } from "./AppearanceSlider";
 import { FinishCutRail } from "./FinishCutRail";
+import { MetaSummaryStrip } from "./MetaSummaryStrip";
+import { MetaQuadrantChart } from "./MetaQuadrantChart";
+import { DeckDetailDrawer } from "./DeckDetailDrawer";
 import {
   DEFAULT_MIN_APPEARANCE,
   appearanceHelpText,
@@ -40,8 +44,11 @@ import {
 } from "./appearanceStops";
 import {
   DEFAULT_FINISH_CUT,
+  DEFAULT_ROLE_FILTER,
   FINISH_CUTS,
+  ROLE_FILTERS,
   countFinishCuts,
+  countRoles,
   finishHelpText,
   matchesTableFilters,
 } from "./tableFilters";
@@ -53,6 +60,7 @@ const SORTABLE_COLUMNS = [
   "total",
   "champPercent",
   "topFourPercent",
+  "wilsonLowerPercent",
   "winPercent",
 ] as const;
 
@@ -82,6 +90,9 @@ const tableParsers = {
   cut: parseAsStringLiteral(FINISH_CUTS)
     .withDefault(DEFAULT_FINISH_CUT)
     .withOptions({ clearOnDefault: true, history: "replace" }),
+  role: parseAsStringLiteral(ROLE_FILTERS)
+    .withDefault(DEFAULT_ROLE_FILTER)
+    .withOptions({ clearOnDefault: true, history: "replace" }),
 };
 
 function isSortableColumn(id: string): id is SortableColumn {
@@ -91,13 +102,16 @@ function isSortableColumn(id: string): id is SortableColumn {
 export function MetaTable({
   data,
   championSample,
+  combine = false,
 }: {
   data: ParsedMetaRow[];
   championSample?: ChampionSampleMeta;
+  combine?: boolean;
 }) {
   const [filters, setFilters] = useQueryStates(tableParsers);
-  const { q: searchTerm, min: minQuery, sort, dir, cut } = filters;
+  const { q: searchTerm, min: minQuery, sort, dir, cut, role } = filters;
   const minAppearance = snapToAppearanceStop(minQuery);
+  const [selectedDeck, setSelectedDeck] = useState<ParsedMetaRow | null>(null);
 
   const sorting = useMemo<SortingState>(
     () => [{ id: sort, desc: dir === "desc" }],
@@ -140,7 +154,8 @@ export function MetaTable({
   const recordLanes = useMemo(() => getRecordLanes(data), [data]);
 
   const tableColumns = useMemo(
-    () => getColumns(maxSharePercent, championSample, recordLanes),
+    () =>
+      getColumns(maxSharePercent, championSample, recordLanes, setSelectedDeck),
     [maxSharePercent, championSample, recordLanes],
   );
 
@@ -149,8 +164,9 @@ export function MetaTable({
       query: searchTerm,
       minAppearance,
       cut,
+      role,
     }),
-    [cut, minAppearance, searchTerm],
+    [cut, minAppearance, role, searchTerm],
   );
 
   const filteredData = useMemo(
@@ -163,8 +179,19 @@ export function MetaTable({
       countFinishCuts(data, {
         query: searchTerm,
         minAppearance,
+        role,
       }),
-    [data, minAppearance, searchTerm],
+    [data, minAppearance, role, searchTerm],
+  );
+
+  const roleCounts = useMemo(
+    () =>
+      countRoles(data, {
+        query: searchTerm,
+        minAppearance,
+        cut,
+      }),
+    [cut, data, minAppearance, searchTerm],
   );
 
   const table = useReactTable({
@@ -183,17 +210,25 @@ export function MetaTable({
   const canClearFilters =
     hasSearch ||
     minAppearance !== DEFAULT_MIN_APPEARANCE ||
-    cut !== DEFAULT_FINISH_CUT;
+    cut !== DEFAULT_FINISH_CUT ||
+    role !== DEFAULT_ROLE_FILTER;
 
   const clearFilters = () =>
     void setFilters({
       q: "",
       min: DEFAULT_MIN_APPEARANCE,
       cut: DEFAULT_FINISH_CUT,
+      role: DEFAULT_ROLE_FILTER,
     });
 
   return (
     <div className="w-full space-y-6">
+      <MetaSummaryStrip
+        rows={data}
+        championSample={championSample}
+        combine={combine}
+      />
+
       <div className="space-y-4 border-b pb-5 md:space-y-6">
         <div className="space-y-3">
           <div className="space-y-1">
@@ -295,7 +330,57 @@ export function MetaTable({
             />
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="mr-1 font-mono text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            Role
+          </span>
+          <button
+            type="button"
+            aria-pressed={role === "all"}
+            onClick={() => void setFilters({ role: "all" })}
+            className={cn(
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              role === "all"
+                ? "border-foreground/30 bg-foreground/10 text-foreground"
+                : "border-border bg-card text-muted-foreground hover:text-foreground",
+            )}
+          >
+            All roles
+          </button>
+          {DECK_ROLES.map((meta) => {
+            const count = roleCounts[meta.id];
+            const active = role === meta.id;
+            return (
+              <button
+                key={meta.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  void setFilters({ role: active ? "all" : meta.id })
+                }
+                className={cn(
+                  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  active
+                    ? meta.chipClass
+                    : "border-border bg-card text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn("size-1.5 rounded-full", meta.swatchClass)}
+                />
+                <span>{meta.label}</span>
+                <span className="font-mono text-[10px] tabular-nums opacity-75">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      <MetaQuadrantChart rows={filteredData} onSelectDeck={setSelectedDeck} />
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -309,7 +394,7 @@ export function MetaTable({
               {formatNumber(filteredData.length)}
             </span>{" "}
             of <span className="font-mono">{formatNumber(data.length)}</span>{" "}
-            decks
+            {combine ? "archetypes" : "decks"}
           </p>
 
           <div className="flex shrink-0 items-center gap-1">
@@ -339,7 +424,7 @@ export function MetaTable({
         <div className="relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border bg-card md:overflow-visible">
           <Table
             aria-label="Pokémon TCG Pocket deck meta statistics"
-            className="min-w-[52rem] md:min-w-0"
+            className="min-w-[58rem] md:min-w-0"
           >
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
@@ -370,7 +455,7 @@ export function MetaTable({
                           "h-10 border-b bg-muted py-2",
                           "md:sticky md:top-14",
                           isDeck
-                            ? "sticky left-0 z-20 min-w-48 border-r border-border/80 sm:min-w-56 md:z-30"
+                            ? "sticky left-0 z-20 min-w-52 border-r border-border/80 shadow-[2px_0_6px_-4px_rgba(0,0,0,0.22)] sm:min-w-60 md:z-30 md:shadow-none"
                             : "text-center md:z-20",
                           isFirst && "rounded-tl-lg",
                           isLast && "rounded-tr-lg",
@@ -399,7 +484,7 @@ export function MetaTable({
                         className={cn(
                           "py-3",
                           cell.column.id === "deck" &&
-                            "sticky left-0 z-10 min-w-48 border-r border-border/80 bg-card group-hover:bg-muted/50 sm:min-w-56",
+                            "sticky left-0 z-10 min-w-52 border-r border-border/80 bg-card shadow-[2px_0_6px_-4px_rgba(0,0,0,0.22)] group-hover:bg-muted/50 sm:min-w-60 md:shadow-none",
                           cell.column.id === "deck" &&
                             row.original.role === "champion" &&
                             "shadow-[inset_3px_0_0_0_var(--foil)]",
@@ -429,7 +514,7 @@ export function MetaTable({
                     </p>
                     <p className="mt-1 text-sm text-muted-foreground">
                       Clear search, lower the appearance minimum, or show every
-                      finish.
+                      finish and role.
                     </p>
                     <Button
                       variant="outline"
@@ -440,6 +525,7 @@ export function MetaTable({
                           q: "",
                           min: 0,
                           cut: DEFAULT_FINISH_CUT,
+                          role: DEFAULT_ROLE_FILTER,
                         })
                       }
                     >
@@ -452,6 +538,12 @@ export function MetaTable({
           </Table>
         </div>
       </div>
+
+      <DeckDetailDrawer
+        row={selectedDeck}
+        onClose={() => setSelectedDeck(null)}
+        championSample={championSample}
+      />
     </div>
   );
 }

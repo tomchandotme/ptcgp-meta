@@ -1,13 +1,29 @@
 import type { ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
+import type { ChampionSampleMeta, MetaFormat } from "@/utils/crawler";
 import { formatNumber, parseSetInfo } from "@/utils/utils";
 
-const DATA_SOURCE_URL = "https://play.limitlesstcg.com/decks?game=POCKET";
+const DEFAULT_DATA_SOURCE_URL =
+  "https://play.limitlesstcg.com/decks?game=POCKET";
 
 const listFormatter = new Intl.ListFormat("en-US", {
   style: "long",
   type: "conjunction",
 });
+
+function formatSnapshotTime(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+  }).format(date);
+}
 
 export function PageShell({ children }: { children: ReactNode }) {
   return (
@@ -15,7 +31,19 @@ export function PageShell({ children }: { children: ReactNode }) {
   );
 }
 
-export function PageHeader({ set }: { set?: string }) {
+export function PageHeader({
+  set,
+  format = "STANDARD",
+  fetchedAt,
+  sourceUrl = DEFAULT_DATA_SOURCE_URL,
+  championSample,
+}: {
+  set?: string;
+  format?: MetaFormat;
+  fetchedAt?: string;
+  sourceUrl?: string;
+  championSample?: ChampionSampleMeta;
+}) {
   const info = parseSetInfo(set);
 
   const stats = [
@@ -23,13 +51,16 @@ export function PageHeader({ set }: { set?: string }) {
       ? `${formatNumber(info.tournaments)} tournaments`
       : null,
     info?.players != null ? `${formatNumber(info.players)} players` : null,
-    info?.matches != null ? `${formatNumber(info.matches)} matches` : null,
+    info?.matches != null
+      ? `${formatNumber(info.matches)} matches/games`
+      : null,
   ].filter((stat): stat is string => stat !== null);
 
   const statsText = stats.length > 0 ? listFormatter.format(stats) : undefined;
+  const snapshotTime = formatSnapshotTime(fetchedAt);
 
   return (
-    <header className="mb-6 border-b pb-5">
+    <header className="mb-5 border-b pb-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.65rem] font-semibold tracking-[0.18em] text-foil uppercase sm:tracking-[0.22em]">
@@ -37,6 +68,7 @@ export function PageHeader({ set }: { set?: string }) {
             <span aria-hidden="true" className="h-px w-5 bg-foil/50" />
             <span className="text-muted-foreground">
               {info?.code ? `Set ${info.code}` : "Current meta"}
+              {format === "NOEX" ? " · NOEX" : ""}
             </span>
           </p>
 
@@ -54,8 +86,10 @@ export function PageHeader({ set }: { set?: string }) {
           <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
             {statsText ? (
               <>
-                Deck shares, win rates, and recent title and top-4 rates across{" "}
-                {statsText}.
+                Deck shares and win rates across {statsText}
+                {championSample && championSample.tournaments > 0
+                  ? `; title and top-4 rates sampled from the latest ${championSample.tournaments} Standard events (${championSample.minPlayers}+ players).`
+                  : "."}
               </>
             ) : info?.description ? (
               info.description
@@ -71,10 +105,12 @@ export function PageHeader({ set }: { set?: string }) {
               aria-hidden="true"
               className="size-1.5 rounded-full bg-energy"
             />
-            Refreshes hourly
+            {snapshotTime
+              ? `Cached hourly · ${snapshotTime} UTC`
+              : "Refreshes hourly"}
           </span>
           <a
-            href={DATA_SOURCE_URL}
+            href={sourceUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 rounded-sm transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"

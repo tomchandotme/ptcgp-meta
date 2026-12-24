@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { parseCurrentSet, parseMeta, parsePageHtml } from "./crawler";
+import {
+  buildMetaUrl,
+  extractDeckIdFromHref,
+  parseAvailableFormats,
+  parseAvailableSets,
+  parseCurrentSet,
+  parseMeta,
+  parsePageHtml,
+  sanitizeFormat,
+  sanitizeSetCode,
+} from "./crawler";
 import * as cheerio from "cheerio";
 
 const FIXTURE_HTML = `
@@ -8,8 +18,13 @@ const FIXTURE_HTML = `
 <body>
   <div class="container content">
     <p>Last 14 days · Standard format</p>
+    <select id="format">
+      <option value="STANDARD" selected>Standard</option>
+      <option value="NOEX">NOEX</option>
+    </select>
     <select id="set">
-      <option value="A4a" selected>Wisdom of Sea and Sky</option>
+      <option value="A4a" data-set="A4a" selected>Wisdom of Sea and Sky</option>
+      <option value="A4" data-set="A4">A4 - Earlier Set</option>
     </select>
     <table>
       <thead>
@@ -52,13 +67,14 @@ const FIXTURE_HTML = `
 `;
 
 describe("parseMeta", () => {
-  test("parses data attributes, score total, and deck urls", () => {
+  test("parses data attributes, deckId slug, score total, and deck urls", () => {
     const $ = cheerio.load(FIXTURE_HTML);
     const rows = parseMeta($);
 
     expect(rows).toHaveLength(2);
 
     expect(rows[0]).toEqual({
+      deckId: "miraidon",
       deck: "Miraidon ex",
       deckUrl: "https://play.limitlesstcg.com/decks/miraidon",
       pokemonImages: ["https://r2.limitlesstcg.net/pokemon/gen9/miraidon.png"],
@@ -72,6 +88,7 @@ describe("parseMeta", () => {
     });
 
     expect(rows[1]).toMatchObject({
+      deckId: "palkia",
       deck: "Palkia ex Dialga ex",
       deckUrl: "https://play.limitlesstcg.com/decks/palkia",
       count: 1234,
@@ -120,6 +137,27 @@ describe("parseMeta", () => {
     expect(rows[0]?.winPercent).toBe(55.6);
   });
 
+  test("leaves winPercent undefined for zero-game rows", () => {
+    const html = `
+      <table>
+        <thead><tr><th>Deck</th><th>Count</th><th>Score</th><th>Win %</th></tr></thead>
+        <tbody>
+          <tr data-share="0.0005" data-winrate="0">
+            <td><a href="/decks/zero-deck?game=POCKET">Zero Games Deck</a></td>
+            <td>1</td>
+            <td>0 - 0 - 0</td>
+            <td>0.00%</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+    const $ = cheerio.load(html);
+    const rows = parseMeta($);
+    expect(rows[0]?.total).toBe(0);
+    expect(rows[0]?.winPercent).toBeUndefined();
+    expect(rows[0]?.deckId).toBe("zero-deck");
+  });
+
   test("parses Limitless-style table without thead/tbody wrappers", () => {
     const html = `
       <table class="meta">
@@ -138,6 +176,7 @@ describe("parseMeta", () => {
     const rows = parseMeta($);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
+      deckId: "hydreigon",
       deck: "Hydreigon",
       count: 77,
       sharePercent: 6.56,
@@ -172,7 +211,7 @@ describe("parseMeta", () => {
   });
 });
 
-describe("parseCurrentSet", () => {
+describe("parseCurrentSet & selectors", () => {
   test("prefers selected option text over value", () => {
     const $ = cheerio.load(FIXTURE_HTML);
     expect(parseCurrentSet($)).toBe(
@@ -191,12 +230,51 @@ describe("parseCurrentSet", () => {
       "B4 - Ruler of the Skies (12 tournaments, 1174 players)",
     );
   });
+
+  test("parses available sets and formats", () => {
+    const $ = cheerio.load(FIXTURE_HTML);
+    expect(parseAvailableSets($)).toEqual([
+      { value: "A4a", label: "Wisdom of Sea and Sky" },
+      { value: "A4", label: "A4 - Earlier Set" },
+    ]);
+    expect(parseAvailableFormats($)).toEqual([
+      { value: "STANDARD", label: "Standard" },
+      { value: "NOEX", label: "NOEX" },
+    ]);
+  });
+});
+
+describe("URL & slug helpers", () => {
+  test("extracts canonical deckId from Limitless hrefs", () => {
+    expect(
+      extractDeckIdFromHref(
+        "/decks/miraidon-ex-b3a-magnezone-b1a?game=POCKET&format=standard&set=C2",
+      ),
+    ).toBe("miraidon-ex-b3a-magnezone-b1a");
+    expect(extractDeckIdFromHref(undefined)).toBeUndefined();
+  });
+
+  test("builds sanitized Limitless query URLs", () => {
+    expect(buildMetaUrl()).toBe(
+      "https://play.limitlesstcg.com/decks?game=POCKET",
+    );
+    expect(buildMetaUrl({ set: "C1", format: "NOEX", combine: true })).toBe(
+      "https://play.limitlesstcg.com/decks?game=POCKET&format=NOEX&set=C1&combine=true",
+    );
+    expect(sanitizeSetCode("C2;drop")).toBeUndefined();
+    expect(sanitizeFormat("noex")).toBe("NOEX");
+    expect(sanitizeFormat("anything")).toBe("STANDARD");
+  });
 });
 
 describe("parsePageHtml", () => {
-  test("returns rows and set together", () => {
-    const { rows, set } = parsePageHtml(FIXTURE_HTML);
-    expect(rows).toHaveLength(2);
-    expect(set).toContain("Wisdom of Sea and Sky");
+  test("returns rows, set metadata, and select options together", () => {
+    const parsed = parsePageHtml(FIXTURE_HTML);
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.set).toContain("Wisdom of Sea and Sky");
+    expect(parsed.setCode).toBe("A4a");
+    expect(parsed.defaultSetCode).toBe("A4a");
+    expect(parsed.availableSets).toHaveLength(2);
+    expect(parsed.availableFormats).toHaveLength(2);
   });
 });

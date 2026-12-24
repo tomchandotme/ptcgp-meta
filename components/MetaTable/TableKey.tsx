@@ -14,28 +14,38 @@ export function TableKey({
 }) {
   const sampleClause =
     championSample && championSample.tournaments > 0
-      ? `the last ${championSample.tournaments} events with ${championSample.minPlayers}+ players`
-      : "recent large events";
+      ? `the last ${championSample.tournaments} completed single-deck Standard events with ${championSample.minPlayers}+ players`
+      : "recent large completed Standard events";
 
   const columnHelp = [
     { term: "Count", description: "Times this deck list was registered." },
-    { term: "Share", description: "Percentage of all registered decks." },
+    {
+      term: "Share",
+      description:
+        "Percentage of tournament players piloting this deck (can sum above 100% when multi-deck events are included).",
+    },
     {
       term: "Record",
-      description: "Wins–losses–ties from Limitless score.",
+      description:
+        "Wins–losses–ties from Limitless (matches in regular events, individual games in multi-deck events).",
     },
     {
       term: "Champ",
-      description: `First-place rate in ${sampleClause} (titles ÷ entries).`,
+      description: `First-place rate in ${sampleClause} (titles ÷ entries, requires ≥8 entries).`,
     },
     {
       term: "Top 4",
-      description: `Top-4 finish rate in ${sampleClause} (top 4 ÷ entries).`,
+      description: `Top-4 rate in ${sampleClause}. The × figure is the field-size-adjusted Top-4 Index (1.0× = expected average).`,
+    },
+    {
+      term: "Safe WR",
+      description:
+        "95% Wilson lower bound on win rate — penalizes small samples so proven decks outrank lucky streaks.",
     },
     {
       term: "Win rate",
       description:
-        "Games won, coloured by tier. The 95% Wilson floor is in the badge label.",
+        "Limitless win rate: wins ÷ (wins + losses + ties), coloured by tier. Mirror matches are included.",
     },
   ];
 
@@ -51,8 +61,8 @@ export function TableKey({
         <Dialog.Popup
           className={cn(
             "fixed z-[60] flex w-auto flex-col overflow-hidden border bg-card text-card-foreground shadow-lg outline-none",
-            "inset-x-0 bottom-0 max-h-[min(36rem,calc(100dvh-4.5rem))] rounded-t-xl",
-            "sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[min(32rem,80dvh)] sm:w-[22rem] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg",
+            "inset-x-0 bottom-0 max-h-[min(38rem,calc(100dvh-4.5rem))] rounded-t-xl",
+            "sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[min(36rem,82dvh)] sm:w-[25rem] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg",
             "pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-3",
           )}
         >
@@ -62,7 +72,7 @@ export function TableKey({
                 How to read this table
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-[11px] text-muted-foreground">
-                Columns, row tags, and win rate colours.
+                Methodology, columns, row tags, and win rate tiers.
               </Dialog.Description>
             </div>
             <Dialog.Close
@@ -80,7 +90,7 @@ export function TableKey({
           </div>
 
           <div className="overflow-y-auto overscroll-contain px-4 py-3">
-            <dl className="space-y-1.5">
+            <dl className="space-y-2">
               {columnHelp.map(({ term, description }) => (
                 <div
                   key={term}

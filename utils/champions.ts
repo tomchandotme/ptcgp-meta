@@ -7,28 +7,54 @@ export const CHAMPION_SAMPLE_SIZE = 16;
 export const CHAMPION_MIN_PLAYERS = 32;
 export const CHAMPION_TOP_FOUR = 4;
 export const CHAMPION_TOP_CUT = 8;
-const CHAMPION_FETCH_TIMEOUT_MS = 5_000;
-const CHAMPION_CONCURRENCY = 6;
+const CHAMPION_FETCH_TIMEOUT_MS = 6_000;
+const CHAMPION_CONCURRENCY = 3;
+const CHAMPION_MAX_RETRIES = 2;
+const RETRY_BASE_DELAY_MS = 350;
+const MAX_RECENT_FINISHES = 6;
+
+export interface RecentFinish {
+  tournamentId: string;
+  tournamentName: string;
+  date: string;
+  players: number;
+  placing: number;
+}
 
 export interface ChampionTally {
   titles: number;
   topFours: number;
   topCuts: number;
   sampleEntries: number;
+  expectedTitles: number;
+  expectedTopFours: number;
+  bestPlacing?: number;
+  recentFinishes?: RecentFinish[];
 }
 
 export interface ChampionSampleMeta {
   tournaments: number;
   minPlayers: number;
+  fromDate?: string;
+  toDate?: string;
+}
+
+export interface StandingDeckRef {
+  id?: string | null;
+  name?: string | null;
 }
 
 export interface StandingPlayer {
   placing?: number | null;
-  deck?: { name?: string | null } | null;
+  deck?: StandingDeckRef | null;
+  decks?: Record<string, StandingDeckRef | null> | null;
 }
 
 export interface TournamentSummary {
   id: string;
+  name?: string;
+  date?: string;
+  format?: string | null;
   players?: number;
 }
 
@@ -36,6 +62,17 @@ export interface ChampionSample {
   byDeck: Map<string, ChampionTally>;
   tournaments: number;
   minPlayers: number;
+  fromDate?: string;
+  toDate?: string;
+}
+
+export interface LoadChampionSampleOptions {
+  /** Upper bound of Standard tournaments belonging to the active set. */
+  maxStandardTournaments?: number;
+  /** Optional custom fetch implementation for tests. */
+  fetchFn?: typeof fetch;
+  /** Optional delay override (ms) for retry tests. */
+  retryBaseDelayMs?: number;
 }
 
 const emptySample = (): ChampionSample => ({
@@ -44,100 +81,316 @@ const emptySample = (): ChampionSample => ({
   minPlayers: CHAMPION_MIN_PLAYERS,
 });
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, {
-    next: { revalidate: 3600 },
-    signal: AbortSignal.timeout(CHAMPION_FETCH_TIMEOUT_MS),
-    headers: { Accept: "application/json" },
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
   });
-  if (!res.ok) {
-    throw new Error(`Champion fetch failed: ${res.status} ${res.statusText}`);
+
+const isRetryableStatus = (status: number) => status === 429 || status >= 500;
+
+async function fetchJsonWithRetry<T>(
+  url: string,
+  fetchFn: typeof fetch = fetch,
+  retryBaseDelayMs = RETRY_BASE_DELAY_MS,
+): Promise<T> {
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= CHAMPION_MAX_RETRIES; attempt += 1) {
+    try {
+      const res = await fetchFn(url, {
+        next: { revalidate: 3600 },
+        signal: AbortSignal.timeout(CHAMPION_FETCH_TIMEOUT_MS),
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "ptcgp-meta/1.0 (+https://ptcg-pocket-meta.vercel.app)",
+        },
+      });
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+      const err = new Error(
+        `Champion fetch failed: ${res.status} ${res.statusText}`,
+      );
+      if (!isRetryableStatus(res.status) || attempt === CHAMPION_MAX_RETRIES) {
+        throw err;
+      }
+      lastError = err;
+    } catch (error) {
+      lastError = error;
+      if (attempt === CHAMPION_MAX_RETRIES) {
+        throw error;
+      }
+    }
+
+    const jitter = Math.random() * retryBaseDelayMs * 0.5;
+    await sleep(retryBaseDelayMs * 2 ** attempt + jitter);
   }
-  return (await res.json()) as T;
+
+  throw lastError;
 }
 
-async function mapLimit<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next;
-      next += 1;
-      results[i] = await fn(items[i] as T);
+export function isStandardTournament(tournament: TournamentSummary): boolean {
+  if (!tournament.id) return false;
+  const fmt = tournament.format?.trim().toUpperCase();
+  return !fmt || fmt === "STANDARD";
+}
+
+export function standingDeckKey(player: StandingPlayer): string | undefined {
+  const id = player.deck?.id?.trim();
+  if (id) return id;
+  const name = player.deck?.name?.trim();
+  return name || undefined;
+}
+
+/**
+ * Checks that a standings payload belongs to a completed single-deck tournament:
+ * has a 1st-place finisher, is not a multi-deck event (`player.decks`), and has
+ * identifiable deck entries.
+ */
+export function isCompletedSingleDeckStandings(
+  standings: readonly StandingPlayer[],
+): boolean {
+  if (standings.length === 0) return false;
+
+  let hasWinner = false;
+  let singleDeckEntries = 0;
+  let multiDeckEntries = 0;
+
+  for (const player of standings) {
+    if (player.placing === 1) hasWinner = true;
+    if (standingDeckKey(player)) {
+      singleDeckEntries += 1;
+    } else if (player.decks && Object.keys(player.decks).length > 0) {
+      multiDeckEntries += 1;
     }
-  };
-  const workers = Math.min(limit, items.length);
-  await Promise.all(Array.from({ length: workers }, () => worker()));
-  return results;
+  }
+
+  if (!hasWinner) return false;
+  if (singleDeckEntries === 0) return false;
+  if (multiDeckEntries > singleDeckEntries) return false;
+  return true;
 }
 
 export function emptyChampionTally(): ChampionTally {
-  return { titles: 0, topFours: 0, topCuts: 0, sampleEntries: 0 };
+  return {
+    titles: 0,
+    topFours: 0,
+    topCuts: 0,
+    sampleEntries: 0,
+    expectedTitles: 0,
+    expectedTopFours: 0,
+  };
+}
+
+export function mergeChampionTallies(
+  target: ChampionTally,
+  source: ChampionTally,
+): ChampionTally {
+  const bestPlacing =
+    target.bestPlacing != null && source.bestPlacing != null
+      ? Math.min(target.bestPlacing, source.bestPlacing)
+      : (target.bestPlacing ?? source.bestPlacing);
+
+  const combinedFinishes = [
+    ...(target.recentFinishes ?? []),
+    ...(source.recentFinishes ?? []),
+  ]
+    .toSorted((a, b) => b.date.localeCompare(a.date) || a.placing - b.placing)
+    .slice(0, MAX_RECENT_FINISHES);
+
+  return {
+    titles: target.titles + source.titles,
+    topFours: target.topFours + source.topFours,
+    topCuts: target.topCuts + source.topCuts,
+    sampleEntries: target.sampleEntries + source.sampleEntries,
+    expectedTitles: target.expectedTitles + source.expectedTitles,
+    expectedTopFours: target.expectedTopFours + source.expectedTopFours,
+    bestPlacing,
+    recentFinishes: combinedFinishes.length > 0 ? combinedFinishes : undefined,
+  };
 }
 
 export function tallyStandings(
   standings: readonly StandingPlayer[],
   byDeck: Map<string, ChampionTally>,
-): void {
-  for (const player of standings) {
-    const name = player.deck?.name?.trim();
-    if (!name) continue;
+  tournament?: Pick<TournamentSummary, "id" | "name" | "date" | "players">,
+): number {
+  const fieldSize = Math.max(1, tournament?.players ?? 0, standings.length);
+  const perEntryExpectedTitle = 1 / fieldSize;
+  const perEntryExpectedTopFour =
+    Math.min(CHAMPION_TOP_FOUR, fieldSize) / fieldSize;
 
-    const current = byDeck.get(name) ?? emptyChampionTally();
+  let tallied = 0;
+
+  for (const player of standings) {
+    const key = standingDeckKey(player);
+    if (!key) continue;
+
+    tallied += 1;
+    const current = byDeck.get(key) ?? emptyChampionTally();
     current.sampleEntries += 1;
+    current.expectedTitles += perEntryExpectedTitle;
+    current.expectedTopFours += perEntryExpectedTopFour;
+
     const placing = player.placing;
-    if (placing === 1) current.titles += 1;
-    if (
-      typeof placing === "number" &&
-      placing > 0 &&
-      placing <= CHAMPION_TOP_FOUR
-    ) {
-      current.topFours += 1;
+    if (typeof placing === "number" && placing > 0) {
+      if (current.bestPlacing == null || placing < current.bestPlacing) {
+        current.bestPlacing = placing;
+      }
+      if (placing === 1) current.titles += 1;
+      if (placing <= CHAMPION_TOP_FOUR) current.topFours += 1;
+      if (placing <= CHAMPION_TOP_CUT) {
+        current.topCuts += 1;
+        if (tournament?.id) {
+          const finishes = current.recentFinishes ?? [];
+          if (finishes.length < MAX_RECENT_FINISHES) {
+            finishes.push({
+              tournamentId: tournament.id,
+              tournamentName: tournament.name ?? "Limitless Tournament",
+              date: tournament.date ?? "",
+              players: fieldSize,
+              placing,
+            });
+            current.recentFinishes = finishes;
+          }
+        }
+      }
     }
-    if (
-      typeof placing === "number" &&
-      placing > 0 &&
-      placing <= CHAMPION_TOP_CUT
-    ) {
-      current.topCuts += 1;
-    }
-    byDeck.set(name, current);
+
+    byDeck.set(key, current);
   }
+
+  return tallied;
 }
 
-export async function loadChampionSample(): Promise<ChampionSample> {
-  const tournaments = await fetchJson<TournamentSummary[]>(TOURNAMENTS_URL);
-  const selected = tournaments
-    .filter((t) => (t.players ?? 0) >= CHAMPION_MIN_PLAYERS && t.id)
-    .slice(0, CHAMPION_SAMPLE_SIZE);
+const ARCHETYPE_SET_SUFFIX_RE = /-([a-z]\d+[a-z]?)$/;
+const LEADING_SET_SEGMENT_RE = /^[a-z]\d+[a-z]?-/;
 
-  if (selected.length === 0) return emptySample();
+/**
+ * Maps a Limitless variant slug (e.g. `hydreigon-mega-absol-ex-b1` or
+ * `miraidon-ex-b3a-magnezone-b1a`) to its combined archetype slug
+ * (`hydreigon-b1` / `miraidon-ex-b3a`).
+ */
+export function matchArchetypeSlug(
+  variantSlug: string,
+  sortedArchetypeSlugs: readonly string[],
+): string | undefined {
+  for (const arch of sortedArchetypeSlugs) {
+    if (variantSlug === arch) return arch;
+  }
+  for (const arch of sortedArchetypeSlugs) {
+    if (variantSlug.startsWith(`${arch}-`)) return arch;
+  }
+  for (const arch of sortedArchetypeSlugs) {
+    const match = arch.match(ARCHETYPE_SET_SUFFIX_RE);
+    if (!match?.[1]) continue;
+    const setCode = match[1];
+    const base = arch.slice(0, -match[0].length);
+    if (
+      variantSlug.startsWith(`${base}-`) &&
+      variantSlug.endsWith(`-${setCode}`)
+    ) {
+      const rest = variantSlug.slice(base.length + 1);
+      if (!LEADING_SET_SEGMENT_RE.test(rest)) return arch;
+    }
+  }
+  return undefined;
+}
+
+export function rollupTalliesToArchetypes(
+  byVariantId: ReadonlyMap<string, ChampionTally>,
+  archetypeSlugs: readonly string[],
+): Map<string, ChampionTally> {
+  const sorted = [...new Set(archetypeSlugs)].toSorted(
+    (a, b) => b.length - a.length,
+  );
+  const rolled = new Map<string, ChampionTally>();
+
+  for (const [variantSlug, tally] of byVariantId) {
+    const arch = matchArchetypeSlug(variantSlug, sorted);
+    if (!arch) continue;
+    const existing = rolled.get(arch);
+    rolled.set(arch, existing ? mergeChampionTallies(existing, tally) : tally);
+  }
+
+  return rolled;
+}
+
+export async function loadChampionSample(
+  options: LoadChampionSampleOptions = {},
+): Promise<ChampionSample> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const retryBaseDelayMs = options.retryBaseDelayMs ?? RETRY_BASE_DELAY_MS;
+
+  const tournaments = await fetchJsonWithRetry<TournamentSummary[]>(
+    TOURNAMENTS_URL,
+    fetchFn,
+    retryBaseDelayMs,
+  );
+
+  const standard = tournaments.filter(isStandardTournament);
+  const inSetWindow =
+    options.maxStandardTournaments != null && options.maxStandardTournaments > 0
+      ? standard.slice(0, options.maxStandardTournaments)
+      : standard;
+
+  const candidates = inSetWindow.filter(
+    (t) => (t.players ?? 0) >= CHAMPION_MIN_PLAYERS,
+  );
+
+  if (candidates.length === 0) return emptySample();
 
   const byDeck = new Map<string, ChampionTally>();
   let used = 0;
+  let fromDate: string | undefined;
+  let toDate: string | undefined;
 
-  const batches = await mapLimit(selected, CHAMPION_CONCURRENCY, async (t) => {
-    try {
-      return await fetchJson<StandingPlayer[]>(STANDINGS_URL(t.id));
-    } catch (error) {
-      console.error("Champion standings fetch error:", t.id, error);
-      return null;
+  // Fetch in bounded batches so we can backfill skipped/multi-deck/failed events
+  // without issuing unnecessary API calls once CHAMPION_SAMPLE_SIZE is reached.
+  for (
+    let cursor = 0;
+    cursor < candidates.length && used < CHAMPION_SAMPLE_SIZE;
+    cursor += CHAMPION_CONCURRENCY
+  ) {
+    const needed = CHAMPION_SAMPLE_SIZE - used;
+    const batchSize = Math.min(CHAMPION_CONCURRENCY, needed);
+    const batch = candidates.slice(cursor, cursor + batchSize);
+
+    const results = await Promise.all(
+      batch.map(async (t) => {
+        try {
+          const standings = await fetchJsonWithRetry<StandingPlayer[]>(
+            STANDINGS_URL(t.id),
+            fetchFn,
+            retryBaseDelayMs,
+          );
+          return { tournament: t, standings };
+        } catch (error) {
+          console.error("Champion standings fetch error:", t.id, error);
+          return { tournament: t, standings: null };
+        }
+      }),
+    );
+
+    for (const { tournament, standings } of results) {
+      if (used >= CHAMPION_SAMPLE_SIZE) break;
+      if (!standings || !isCompletedSingleDeckStandings(standings)) continue;
+      const tallied = tallyStandings(standings, byDeck, tournament);
+      if (tallied === 0) continue;
+
+      used += 1;
+      if (tournament.date) {
+        if (!toDate || tournament.date > toDate) toDate = tournament.date;
+        if (!fromDate || tournament.date < fromDate) fromDate = tournament.date;
+      }
     }
-  });
-
-  for (const standings of batches) {
-    if (!standings || standings.length === 0) continue;
-    tallyStandings(standings, byDeck);
-    used += 1;
   }
 
   return {
     byDeck,
     tournaments: used,
     minPlayers: CHAMPION_MIN_PLAYERS,
+    fromDate,
+    toDate,
   };
 }

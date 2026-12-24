@@ -14,16 +14,24 @@ export default function Loading() {
     <PageShell>
       <output className="sr-only">Loading meta data…</output>
 
-      <div className="mb-6 flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-end sm:justify-between">
+      <div className="mb-5 flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="space-y-3">
           <Skeleton className="h-3 w-44" />
           <Skeleton className="h-9 w-72 max-w-full" />
           <Skeleton className="h-4 w-96 max-w-full" />
         </div>
         <div className="hidden shrink-0 flex-col gap-2 sm:flex">
-          <Skeleton className="h-3 w-24" />
           <Skeleton className="h-3 w-36" />
+          <Skeleton className="h-3 w-32" />
         </div>
+      </div>
+
+      <Skeleton className="mb-6 h-14 w-full rounded-lg" />
+
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-24 w-full rounded-lg" />
+        ))}
       </div>
 
       <div className="w-full space-y-6">
@@ -64,7 +72,7 @@ export default function Loading() {
           </div>
 
           <div className="overflow-x-auto rounded-lg border bg-card">
-            <Table className="min-w-[52rem]">
+            <Table className="min-w-[58rem]">
               <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead>Deck</TableHead>
@@ -73,6 +81,7 @@ export default function Loading() {
                   <TableHead className="text-center">Record</TableHead>
                   <TableHead className="text-center">Champ</TableHead>
                   <TableHead className="text-center">Top 4</TableHead>
+                  <TableHead className="text-center">Safe WR</TableHead>
                   <TableHead className="text-center">Win Rate</TableHead>
                 </TableRow>
               </TableHeader>
@@ -103,6 +112,9 @@ export default function Loading() {
                     </TableCell>
                     <TableCell>
                       <Skeleton className="mx-auto h-4 w-10" />
+                    </TableCell>
+                    <TableCell>
+                      <Skeleton className="mx-auto h-4 w-12" />
                     </TableCell>
                     <TableCell>
                       <Skeleton className="mx-auto h-5 w-14 rounded-full" />

@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import type { ParsedMetaRow } from "@/utils/crawler";
 import {
   countFinishCuts,
+  countRoles,
   finishHelpText,
   matchesFinishCut,
+  matchesRoleFilter,
   matchesTableFilters,
 } from "./tableFilters";
 
@@ -37,6 +39,15 @@ describe("matchesFinishCut", () => {
   });
 });
 
+describe("matchesRoleFilter", () => {
+  test("all keeps every deck and specific role keeps exact match", () => {
+    expect(matchesRoleFilter(row({ role: "staple" }), "all")).toBe(true);
+    expect(matchesRoleFilter(row({ role: "staple" }), "staple")).toBe(true);
+    expect(matchesRoleFilter(row({ role: "staple" }), "sleeper")).toBe(false);
+    expect(matchesRoleFilter(row(), "champion")).toBe(false);
+  });
+});
+
 describe("matchesTableFilters", () => {
   const field = {
     query: "",
@@ -58,13 +69,14 @@ describe("matchesTableFilters", () => {
     );
   });
 
-  test("applies the finish cut after search and appearances", () => {
-    const champ = row({ count: 20, titles: 1, topFours: 2 });
+  test("applies the finish cut and role filter after search and appearances", () => {
+    const champ = row({ count: 20, titles: 1, topFours: 2, role: "champion" });
     const top4 = row({
       deck: "Meowscarada",
       count: 20,
       titles: 0,
       topFours: 1,
+      role: "sleeper",
     });
 
     expect(
@@ -74,24 +86,53 @@ describe("matchesTableFilters", () => {
       matchesTableFilters(top4, { ...field, minAppearance: 10, cut: "champ" }),
     ).toBe(false);
     expect(
-      matchesTableFilters(top4, { ...field, minAppearance: 10, cut: "top4" }),
+      matchesTableFilters(top4, {
+        ...field,
+        minAppearance: 10,
+        cut: "top4",
+        role: "sleeper",
+      }),
     ).toBe(true);
+    expect(
+      matchesTableFilters(top4, {
+        ...field,
+        minAppearance: 10,
+        cut: "top4",
+        role: "staple",
+      }),
+    ).toBe(false);
   });
 });
 
-describe("countFinishCuts", () => {
+describe("countFinishCuts & countRoles", () => {
   test("counts nested cuts from the filtered field", () => {
     const rows = [
-      row({ deck: "A", count: 20, titles: 2, topFours: 4 }),
-      row({ deck: "B", count: 20, titles: 0, topFours: 1 }),
-      row({ deck: "C", count: 20 }),
-      row({ deck: "D hidden", count: 2, titles: 1, topFours: 1 }),
+      row({ deck: "A", count: 20, titles: 2, topFours: 4, role: "champion" }),
+      row({ deck: "B", count: 20, titles: 0, topFours: 1, role: "sleeper" }),
+      row({ deck: "C", count: 20, role: "trap" }),
+      row({
+        deck: "D hidden",
+        count: 2,
+        titles: 1,
+        topFours: 1,
+        role: "champion",
+      }),
     ];
 
     expect(countFinishCuts(rows, { query: "", minAppearance: 10 })).toEqual({
       all: 3,
       top4: 2,
       champ: 1,
+    });
+
+    expect(
+      countRoles(rows, { query: "", minAppearance: 10, cut: "all" }),
+    ).toEqual({
+      champion: 1,
+      staple: 0,
+      contender: 0,
+      sleeper: 1,
+      trap: 1,
     });
   });
 });

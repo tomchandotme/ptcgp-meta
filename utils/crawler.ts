@@ -1,27 +1,32 @@
 import * as cheerio from "cheerio";
-import { loadChampionSample, type ChampionSampleMeta } from "@/utils/champions";
+import { unstable_cache } from "next/cache";
+import {
+  loadChampionSample,
+  type ChampionSampleMeta,
+  type RecentFinish,
+} from "@/utils/champions";
 import { enrichMetaRows, type DeckRole } from "@/utils/deckStats";
+import { parseSetInfo } from "@/utils/utils";
 
-const META_SITE_URL = "https://play.limitlesstcg.com/decks?game=POCKET";
+const META_BASE_URL = "https://play.limitlesstcg.com/decks";
 const FETCH_TIMEOUT_MS = 15_000;
+export const META_REVALIDATE_SECONDS = 3600;
 
-const fetchHtml = async () => {
-  try {
-    const data = await fetch(META_SITE_URL, {
-      next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!data.ok) {
-      throw new Error(`Failed to fetch meta data: ${data.statusText}`);
-    }
-    return await data.text();
-  } catch (error) {
-    console.error("Crawler fetch error:", error);
-    throw error;
-  }
-};
+export type MetaFormat = "STANDARD" | "NOEX";
+
+export interface MetaQueryOptions {
+  set?: string;
+  format?: MetaFormat;
+  combine?: boolean;
+}
+
+export interface SelectOption {
+  value: string;
+  label: string;
+}
 
 export interface ParsedMetaRow {
+  deckId?: string;
   deck: string;
   deckUrl?: string;
   pokemonImages?: string[];
@@ -32,7 +37,9 @@ export interface ParsedMetaRow {
   losses?: number;
   ties?: number;
   winPercent?: number; // 0..100
+  decisiveWinPercent?: number; // 0..100 (excluding ties)
   wilsonLowerPercent?: number;
+  wilsonUpperPercent?: number;
   role?: DeckRole;
   titles?: number;
   topFours?: number;
@@ -41,19 +48,100 @@ export interface ParsedMetaRow {
   champPercent?: number;
   topFourPercent?: number;
   conversionPercent?: number;
+  /** Actual top-4 finishes divided by field-size-adjusted expected top-4s (1.0 = average). */
+  topFourIndex?: number;
+  bestPlacing?: number;
+  recentFinishes?: RecentFinish[];
+}
+
+export interface MetaPageData {
+  rows: ParsedMetaRow[];
+  set: string | undefined;
+  setCode?: string;
+  defaultSetCode?: string;
+  format: MetaFormat;
+  combine: boolean;
+  availableSets: SelectOption[];
+  availableFormats: SelectOption[];
+  championSample?: ChampionSampleMeta;
+  fetchedAt: string;
 }
 
 export type { ChampionSampleMeta };
 
 type CheerioRoot = cheerio.CheerioAPI;
 
+const SET_CODE_RE = /^[A-Za-z0-9_-]{1,16}$/;
+
 const normalizeWhitespace = (s: string) => s.trim().replace(/\s+/g, " ");
 
+export function sanitizeSetCode(raw?: string | null): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !SET_CODE_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export function sanitizeFormat(raw?: string | null): MetaFormat {
+  return raw?.trim().toUpperCase() === "NOEX" ? "NOEX" : "STANDARD";
+}
+
+export function buildMetaUrl(options: MetaQueryOptions = {}): string {
+  const url = new URL(META_BASE_URL);
+  url.searchParams.set("game", "POCKET");
+  if (options.format && options.format !== "STANDARD") {
+    url.searchParams.set("format", options.format);
+  }
+  const setCode = sanitizeSetCode(options.set);
+  if (setCode) {
+    url.searchParams.set("set", setCode);
+  }
+  if (options.combine) {
+    url.searchParams.set("combine", "true");
+  }
+  return url.toString();
+}
+
+export function extractDeckIdFromHref(
+  href: string | undefined,
+): string | undefined {
+  if (!href) return undefined;
+  try {
+    const parsed = new URL(href, META_BASE_URL);
+    const match = parsed.pathname.match(/^\/decks\/([^/]+)\/?$/);
+    return match?.[1]?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const attrToPercent = (raw: string, decimals: number): number | undefined => {
-  const f = parseFloat(raw);
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const f = parseFloat(trimmed.replace("%", ""));
   if (Number.isNaN(f)) return undefined;
-  const pct = f > 1 ? f : f * 100;
+  // Limitless emits 0..1 decimal ratios on data-share / data-winrate.
+  // Keep percent pass-through if an explicit "%" or value > 1 is supplied.
+  const pct = trimmed.includes("%") || f > 1 ? f : f * 100;
   return +pct.toFixed(decimals);
+};
+
+const fetchHtml = async (url: string) => {
+  try {
+    const data = await fetch(url, {
+      next: { revalidate: META_REVALIDATE_SECONDS },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      headers: {
+        "User-Agent": "ptcgp-meta/1.0 (+https://ptcg-pocket-meta.vercel.app)",
+      },
+    });
+    if (!data.ok) {
+      throw new Error(`Failed to fetch meta data: ${data.statusText}`);
+    }
+    return await data.text();
+  } catch (error) {
+    console.error("Crawler fetch error:", error);
+    throw error;
+  }
 };
 
 const findMetaTable = ($: CheerioRoot) => {
@@ -121,7 +209,10 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
         const deckName = ($a.text() || $deckCell.text()).trim();
         out.deck = deckName;
         const href = $a.attr("href");
-        if (href) out.deckUrl = new URL(href, META_SITE_URL).toString();
+        if (href) {
+          out.deckUrl = new URL(href, META_BASE_URL).toString();
+          out.deckId = extractDeckIdFromHref(href);
+        }
       }
 
       if (countIdx >= 0) {
@@ -158,15 +249,20 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
         }
       }
 
-      const dataWin = $tr.attr("data-winrate");
-      if (dataWin != null) {
-        const pct = attrToPercent(dataWin, 2);
-        if (pct != null) out.winPercent = pct;
-      } else if (winIdx >= 0) {
-        const w = tds.eq(winIdx).text().trim();
-        const pct = parseFloat(String(w).replace("%", ""));
-        if (!Number.isNaN(pct)) {
-          out.winPercent = pct;
+      // A deck with 0 recorded matches has no valid win rate; leave undefined
+      // rather than showing a misleading 0.0% Tier 4 badge.
+      const hasRecordedGames = out.total == null || out.total > 0;
+      if (hasRecordedGames) {
+        const dataWin = $tr.attr("data-winrate");
+        if (dataWin != null) {
+          const pct = attrToPercent(dataWin, 2);
+          if (pct != null) out.winPercent = pct;
+        } else if (winIdx >= 0) {
+          const w = tds.eq(winIdx).text().trim();
+          const pct = parseFloat(String(w).replace("%", ""));
+          if (!Number.isNaN(pct)) {
+            out.winPercent = pct;
+          }
         }
       }
 
@@ -174,6 +270,33 @@ export const parseMeta = ($: CheerioRoot): ParsedMetaRow[] => {
     })
     .filter((o) => o.deck && o.deck.length);
 };
+
+export const parseAvailableSets = ($: CheerioRoot): SelectOption[] =>
+  $("select#set option")
+    .map((_, el) => {
+      const $opt = $(el);
+      const label = normalizeWhitespace($opt.text() || "");
+      const code =
+        $opt.attr("data-set")?.trim() ||
+        sanitizeSetCode($opt.attr("value")) ||
+        label.match(/^([A-Za-z]+\d+[a-z]?)\b/)?.[1];
+      if (!code || !label) return null;
+      return { value: code, label };
+    })
+    .get()
+    .filter((opt): opt is SelectOption => opt !== null);
+
+export const parseAvailableFormats = ($: CheerioRoot): SelectOption[] =>
+  $("select#format option")
+    .map((_, el) => {
+      const $opt = $(el);
+      const value = $opt.attr("value")?.trim().toUpperCase();
+      const label = normalizeWhitespace($opt.text() || "");
+      if (!value || !label) return null;
+      return { value, label };
+    })
+    .get()
+    .filter((opt): opt is SelectOption => opt !== null);
 
 export const parseCurrentSet = ($: CheerioRoot): string | undefined => {
   const selectedText = normalizeWhitespace(
@@ -202,43 +325,110 @@ export const parseCurrentSet = ($: CheerioRoot): string | undefined => {
 
 export const parsePageHtml = (
   html: string,
-): { rows: ParsedMetaRow[]; set: string | undefined } => {
+): {
+  rows: ParsedMetaRow[];
+  set: string | undefined;
+  setCode: string | undefined;
+  defaultSetCode: string | undefined;
+  availableSets: SelectOption[];
+  availableFormats: SelectOption[];
+} => {
   const $ = cheerio.load(html);
+  const availableSets = parseAvailableSets($);
+  const availableFormats = parseAvailableFormats($);
+  const $selected = $("select#set option:selected");
+  const selectedCode =
+    $selected.attr("data-set")?.trim() ||
+    sanitizeSetCode($selected.attr("value")) ||
+    availableSets[0]?.value;
   return {
     rows: parseMeta($),
     set: parseCurrentSet($),
+    setCode: selectedCode,
+    defaultSetCode: availableSets[0]?.value,
+    availableSets,
+    availableFormats,
   };
 };
 
-export const getPageData = async (): Promise<{
-  rows: ParsedMetaRow[];
-  set: string | undefined;
-  championSample?: ChampionSampleMeta;
-}> => {
-  const [rawHtml, championSampleData] = await Promise.all([
-    fetchHtml(),
-    loadChampionSample().catch((error) => {
-      console.error("Champion sample error:", error);
-      return null;
-    }),
-  ]);
-
+async function computePageData(
+  setCode: string | undefined,
+  format: MetaFormat,
+  combine: boolean,
+): Promise<MetaPageData> {
+  const url = buildMetaUrl({ set: setCode, format, combine });
+  const rawHtml = await fetchHtml(url);
   const parsed = parsePageHtml(rawHtml);
+
+  const isLatestStandard =
+    format === "STANDARD" &&
+    (!setCode ||
+      !parsed.defaultSetCode ||
+      setCode.toUpperCase() === parsed.defaultSetCode.toUpperCase());
+
+  const setInfo = parseSetInfo(parsed.set);
+  const championSampleData = isLatestStandard
+    ? await loadChampionSample({
+        maxStandardTournaments: setInfo?.tournaments,
+      }).catch((error) => {
+        console.error("Champion sample error:", error);
+        return null;
+      })
+    : null;
+
   const championByDeck =
     championSampleData && championSampleData.tournaments > 0
       ? championSampleData.byDeck
       : undefined;
-  const championSample =
+  const championSample: ChampionSampleMeta | undefined =
     championSampleData && championSampleData.tournaments > 0
       ? {
           tournaments: championSampleData.tournaments,
           minPlayers: championSampleData.minPlayers,
+          fromDate: championSampleData.fromDate,
+          toDate: championSampleData.toDate,
         }
       : undefined;
 
   return {
-    rows: enrichMetaRows(parsed.rows, championByDeck),
+    rows: enrichMetaRows(parsed.rows, championByDeck, { combine }),
     set: parsed.set,
+    setCode: parsed.setCode,
+    defaultSetCode: parsed.defaultSetCode,
+    format,
+    combine,
+    availableSets: parsed.availableSets,
+    availableFormats: parsed.availableFormats,
     championSample,
+    fetchedAt: new Date().toISOString(),
   };
+}
+
+const getCachedPageData = unstable_cache(
+  async (setKey: string, format: MetaFormat, combine: boolean) =>
+    computePageData(setKey || undefined, format, combine),
+  ["ptcgp-meta-snapshot-v2"],
+  { revalidate: META_REVALIDATE_SECONDS },
+);
+
+export const getPageData = async (
+  options: MetaQueryOptions = {},
+): Promise<MetaPageData> => {
+  const setCode = sanitizeSetCode(options.set);
+  const format = sanitizeFormat(options.format);
+  const combine = Boolean(options.combine);
+
+  try {
+    return await getCachedPageData(setCode ?? "", format, combine);
+  } catch (error) {
+    // Outside the Next.js incremental cache runtime (e.g. CLI/test invocations),
+    // fall back to direct execution rather than failing on missing cache context.
+    if (
+      error instanceof Error &&
+      error.message.includes("incrementalCache missing")
+    ) {
+      return computePageData(setCode, format, combine);
+    }
+    throw error;
+  }
 };
