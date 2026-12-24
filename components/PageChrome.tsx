@@ -27,7 +27,7 @@ function formatSnapshotTime(iso?: string): string | undefined {
 
 export function PageShell({ children }: { children: ReactNode }) {
   return (
-    <main className="container mx-auto max-w-5xl px-4 py-6">{children}</main>
+    <main className="container mx-auto max-w-6xl px-4 py-6">{children}</main>
   );
 }
 

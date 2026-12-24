@@ -15,7 +15,7 @@ export default function Error({
   }, [error]);
 
   return (
-    <main className="container mx-auto flex min-h-[60vh] max-w-5xl items-center justify-center px-4 py-8">
+    <main className="container mx-auto flex min-h-[60vh] max-w-6xl items-center justify-center px-4 py-8">
       <div
         role="alert"
         className="w-full max-w-lg rounded-lg border border-dashed px-6 py-10 text-center"

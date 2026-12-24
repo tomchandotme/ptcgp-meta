@@ -72,7 +72,7 @@ export default function Loading() {
           </div>
 
           <div className="overflow-x-auto rounded-lg border bg-card">
-            <Table className="min-w-[58rem]">
+            <Table className="w-full min-w-[64rem] table-fixed lg:min-w-full">
               <TableHeader className="bg-muted/50">
                 <TableRow>
                   <TableHead>Deck</TableHead>

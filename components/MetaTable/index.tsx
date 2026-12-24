@@ -413,7 +413,7 @@ export function MetaTable({
           </div>
         </div>
 
-        <p className="flex items-start gap-1.5 text-xs text-muted-foreground md:hidden">
+        <p className="flex items-start gap-1.5 text-xs text-muted-foreground lg:hidden">
           <MoveHorizontal
             aria-hidden="true"
             className="mt-0.5 size-3.5 shrink-0"
@@ -421,11 +421,21 @@ export function MetaTable({
           <span>Swipe for more columns. Deck name stays put.</span>
         </p>
 
-        <div className="relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border bg-card md:overflow-visible">
+        <div className="relative w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border bg-card lg:overflow-visible">
           <Table
             aria-label="Pokémon TCG Pocket deck meta statistics"
-            className="min-w-[58rem] md:min-w-0"
+            className="w-full min-w-[64rem] table-fixed lg:min-w-full"
           >
+            <colgroup>
+              <col className="w-[23%]" />
+              <col className="w-[8%]" />
+              <col className="w-[9%]" />
+              <col className="w-[15%]" />
+              <col className="w-[9%]" />
+              <col className="w-[9%]" />
+              <col className="w-[12%]" />
+              <col className="w-[15%]" />
+            </colgroup>
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
                 <TableRow
@@ -453,10 +463,10 @@ export function MetaTable({
                         key={header.id}
                         className={cn(
                           "h-10 border-b bg-muted py-2",
-                          "md:sticky md:top-14",
+                          "lg:sticky lg:top-14",
                           isDeck
-                            ? "sticky left-0 z-20 min-w-52 border-r border-border/80 shadow-[2px_0_6px_-4px_rgba(0,0,0,0.22)] sm:min-w-60 md:z-30 md:shadow-none"
-                            : "text-center md:z-20",
+                            ? "sticky left-0 z-20 min-w-52 border-r border-border/80 shadow-[2px_0_6px_-4px_rgba(0,0,0,0.22)] sm:min-w-60 lg:z-30 lg:min-w-0 lg:shadow-none"
+                            : "px-1.5 text-center lg:z-20 lg:px-2",
                           isFirst && "rounded-tl-lg",
                           isLast && "rounded-tr-lg",
                         )}
@@ -484,15 +494,15 @@ export function MetaTable({
                         className={cn(
                           "py-3",
                           cell.column.id === "deck" &&
-                            "sticky left-0 z-10 min-w-52 border-r border-border/80 bg-card shadow-[2px_0_6px_-4px_rgba(0,0,0,0.22)] group-hover:bg-muted/50 sm:min-w-60 md:shadow-none",
+                            "sticky left-0 z-10 min-w-52 border-r border-border/80 bg-card shadow-[2px_0_6px_-4px_rgba(0,0,0,0.22)] group-hover:bg-muted/50 sm:min-w-60 lg:min-w-0 lg:shadow-none",
                           cell.column.id === "deck" &&
                             row.original.role === "champion" &&
                             "shadow-[inset_3px_0_0_0_var(--foil)]",
                           cell.column.id === "deck" &&
                             row.original.role === "trap" &&
                             "shadow-[inset_3px_0_0_0_#e11d48]",
-                          cell.column.id !== "deck" && "text-center",
-                          cell.column.id === "total" && "whitespace-nowrap",
+                          cell.column.id !== "deck" &&
+                            "px-1.5 text-center whitespace-nowrap lg:px-2",
                         )}
                       >
                         {flexRender(

@@ -126,11 +126,11 @@ function RecordCell({
         {`${formatNumber(wins)} wins, ${formatNumber(losses)} losses, ${formatNumber(ties)} ties`}
       </span>
       <RecordFigure value={wins} widthCh={lanes.wins} />
-      <span aria-hidden="true" className="text-muted-foreground/35">
+      <span aria-hidden="true" className="px-px text-muted-foreground/70">
         –
       </span>
       <RecordFigure value={losses} widthCh={lanes.losses} />
-      <span aria-hidden="true" className="text-muted-foreground/35">
+      <span aria-hidden="true" className="px-px text-muted-foreground/70">
         –
       </span>
       <RecordFigure value={ties} widthCh={lanes.ties} muted />
@@ -170,7 +170,7 @@ function FinishRateCell({
 
   return (
     <div
-      className="flex flex-col items-center font-mono tabular-nums"
+      className="flex flex-col items-center font-mono whitespace-nowrap tabular-nums"
       title={detail}
     >
       <span
@@ -323,11 +323,11 @@ export function getColumns(
 
         return (
           <div className="flex flex-col items-center gap-1.5">
-            <span className="font-mono text-sm tabular-nums">
+            <span className="font-mono text-sm whitespace-nowrap tabular-nums">
               {val.toFixed(1)}%
             </span>
             <div
-              className="h-1 w-16 overflow-hidden rounded-full bg-muted"
+              className="h-1 w-12 overflow-hidden rounded-full bg-muted sm:w-14"
               aria-hidden="true"
             >
               <div
@@ -411,7 +411,7 @@ export function getColumns(
         return (
           <div
             className={cn(
-              "text-center font-mono text-sm font-medium tabular-nums",
+              "text-center font-mono text-sm font-medium whitespace-nowrap tabular-nums",
               floor >= 50
                 ? "text-emerald-600 dark:text-emerald-400"
                 : "text-foreground",
@@ -422,7 +422,7 @@ export function getColumns(
                 : `95% Wilson lower bound: ${floor.toFixed(1)}%`
             }
           >
-            ≥{floor.toFixed(1)}%
+            {floor.toFixed(1)}%+
           </div>
         );
       },
@@ -445,7 +445,7 @@ export function getColumns(
         const floor = row.original.wilsonLowerPercent;
 
         return (
-          <div className="text-center font-mono">
+          <div className="text-center font-mono whitespace-nowrap">
             <Badge
               variant="outline"
               className={tier.badgeClass}

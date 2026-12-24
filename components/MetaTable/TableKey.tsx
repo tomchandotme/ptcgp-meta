@@ -40,7 +40,7 @@ export function TableKey({
     {
       term: "Safe WR",
       description:
-        "95% Wilson lower bound on win rate — penalizes small samples so proven decks outrank lucky streaks.",
+        "95% Wilson lower bound on win rate, written as 50%+ — penalizes small samples so proven decks outrank lucky streaks.",
     },
     {
       term: "Win rate",

@@ -30,7 +30,7 @@ export const SortableHeader = <TData, TValue>({
       size="sm"
       aria-label={`Sort by ${title}, currently ${sortState}`}
       className={cn(
-        "h-8 data-[state=open]:bg-accent",
+        "h-8 gap-1 px-1.5 data-[state=open]:bg-accent",
         align === "center" ? "mx-auto" : "-ml-3",
         isSorted && "font-semibold text-foil",
       )}
@@ -38,14 +38,11 @@ export const SortableHeader = <TData, TValue>({
     >
       <span>{title}</span>
       {isSorted === "desc" ? (
-        <ArrowDown aria-hidden="true" className="ml-2 h-3.5 w-3.5" />
+        <ArrowDown aria-hidden="true" className="size-3.5" />
       ) : isSorted === "asc" ? (
-        <ArrowUp aria-hidden="true" className="ml-2 h-3.5 w-3.5" />
+        <ArrowUp aria-hidden="true" className="size-3.5" />
       ) : (
-        <ArrowUpDown
-          aria-hidden="true"
-          className="ml-2 h-3.5 w-3.5 opacity-50"
-        />
+        <ArrowUpDown aria-hidden="true" className="size-3.5 opacity-50" />
       )}
     </Button>
   );
