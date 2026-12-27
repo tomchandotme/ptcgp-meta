@@ -10,11 +10,13 @@ export const CHAMPION_MIN_PLAYERS = 32;
 export const CHAMPION_TOP_FOUR = 4;
 export const CHAMPION_TOP_CUT = 8;
 export const CHAMPION_REVALIDATE_SECONDS = 3600;
+const STANDINGS_CACHE_REVALIDATE_SECONDS = 86_400 * 14;
 const CHAMPION_FETCH_TIMEOUT_MS = 6_000;
 const CHAMPION_CONCURRENCY = 3;
 const CHAMPION_MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 350;
 const MAX_RETRY_WAIT_MS = 5_000;
+const RATE_LIMIT_RESERVE = 1;
 const MAX_RECENT_FINISHES = 6;
 
 export class RateLimitError extends Error {
@@ -62,6 +64,22 @@ export function parseRetryAfterMs(headers: Headers): number | undefined {
   }
 
   return undefined;
+}
+
+export function parseRateLimitRemaining(headers: Headers): number | undefined {
+  // IETF RateLimit header, e.g. `"50-in-5min"; r=48; t=212`
+  const rateLimit = headers.get("ratelimit");
+  const match = rateLimit?.match(/\br=(\d+)\b/i);
+  if (!match?.[1]) return undefined;
+  const remaining = Number(match[1]);
+  return Number.isFinite(remaining) && remaining >= 0 ? remaining : undefined;
+}
+
+class UnfinishedTournamentError extends Error {
+  constructor(tournamentId: string) {
+    super(`Tournament ${tournamentId} is not yet completed`);
+    this.name = "UnfinishedTournamentError";
+  }
 }
 
 export interface RecentFinish {
@@ -139,11 +157,16 @@ const sleep = (ms: number) =>
 
 const isRetryableStatus = (status: number) => status === 429 || status >= 500;
 
+interface JsonFetchResult<T> {
+  data: T;
+  rateLimitRemaining?: number;
+}
+
 async function fetchJsonWithRetry<T>(
   url: string,
   fetchFn: typeof fetch = fetch,
   retryBaseDelayMs = RETRY_BASE_DELAY_MS,
-): Promise<T> {
+): Promise<JsonFetchResult<T>> {
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= CHAMPION_MAX_RETRIES; attempt += 1) {
@@ -158,7 +181,10 @@ async function fetchJsonWithRetry<T>(
         },
       });
       if (res.ok) {
-        return (await res.json()) as T;
+        return {
+          data: (await res.json()) as T,
+          rateLimitRemaining: parseRateLimitRemaining(res.headers),
+        };
       }
 
       if (res.status === 429) {
@@ -407,17 +433,144 @@ export function rollupTalliesToArchetypes(
   return rolled;
 }
 
+type CompactStanding = {
+  placing: number | null;
+  deckKey: string;
+};
+
+type CachedStandingsRecord =
+  | { status: "valid"; standings: CompactStanding[] }
+  | { status: "skip" };
+
+export function classifyStandingsForCache(
+  standings: readonly StandingPlayer[],
+): CachedStandingsRecord | null {
+  if (standings.length === 0) return null;
+
+  let hasWinner = false;
+  let singleDeckEntries = 0;
+  let multiDeckEntries = 0;
+  const compact: CompactStanding[] = [];
+
+  for (const player of standings) {
+    if (player.placing === 1) hasWinner = true;
+    const key = standingDeckKey(player);
+    if (key) {
+      singleDeckEntries += 1;
+      compact.push({
+        placing: typeof player.placing === "number" ? player.placing : null,
+        deckKey: key,
+      });
+    } else if (player.decks && Object.keys(player.decks).length > 0) {
+      multiDeckEntries += 1;
+    }
+  }
+
+  // Unfinished events shouldn't be cached long-term because they may finish soon.
+  if (!hasWinner) return null;
+
+  // Completed multi-deck or deckless events will never become single-deck events,
+  // so cache the skip decision to avoid re-fetching them on every refresh.
+  if (singleDeckEntries === 0 || multiDeckEntries > singleDeckEntries) {
+    return { status: "skip" };
+  }
+
+  return { status: "valid", standings: compact };
+}
+
+function hydrateCompactStandings(
+  compact: readonly CompactStanding[],
+): StandingPlayer[] {
+  return compact.map(({ placing, deckKey }) => ({
+    placing,
+    deck: { id: deckKey },
+  }));
+}
+
+interface StandingsLookupResult {
+  standings: StandingPlayer[] | null;
+  rateLimitRemaining?: number;
+}
+
+const inFlightStandings = new Map<string, Promise<StandingsLookupResult>>();
+
+const getCachedStandingsRecord = unstable_cache(
+  async (tournamentId: string): Promise<CachedStandingsRecord> => {
+    const { data } = await fetchJsonWithRetry<StandingPlayer[]>(
+      STANDINGS_URL(tournamentId),
+    );
+    const classified = classifyStandingsForCache(data);
+    if (!classified) {
+      throw new UnfinishedTournamentError(tournamentId);
+    }
+    return classified;
+  },
+  ["ptcgp-standings-v1"],
+  { revalidate: STANDINGS_CACHE_REVALIDATE_SECONDS },
+);
+
+async function loadTournamentStandings(
+  tournamentId: string,
+  options: {
+    fetchFn?: typeof fetch;
+    retryBaseDelayMs: number;
+  },
+): Promise<StandingsLookupResult> {
+  // Custom fetch implementations (tests) bypass the shared Next.js cache.
+  if (options.fetchFn) {
+    const { data, rateLimitRemaining } = await fetchJsonWithRetry<
+      StandingPlayer[]
+    >(STANDINGS_URL(tournamentId), options.fetchFn, options.retryBaseDelayMs);
+    return { standings: data, rateLimitRemaining };
+  }
+
+  const existing = inFlightStandings.get(tournamentId);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<StandingsLookupResult> => {
+    try {
+      const record = await getCachedStandingsRecord(tournamentId);
+      return {
+        standings:
+          record.status === "valid"
+            ? hydrateCompactStandings(record.standings)
+            : null,
+      };
+    } catch (error) {
+      if (error instanceof UnfinishedTournamentError) {
+        return { standings: null };
+      }
+      if (
+        error instanceof Error &&
+        error.message.includes("incrementalCache missing")
+      ) {
+        const { data, rateLimitRemaining } = await fetchJsonWithRetry<
+          StandingPlayer[]
+        >(STANDINGS_URL(tournamentId), fetch, options.retryBaseDelayMs);
+        return { standings: data, rateLimitRemaining };
+      }
+      throw error;
+    }
+  })().finally(() => {
+    inFlightStandings.delete(tournamentId);
+  });
+
+  inFlightStandings.set(tournamentId, promise);
+  return promise;
+}
+
 export async function loadChampionSample(
   options: LoadChampionSampleOptions = {},
 ): Promise<ChampionSample> {
   const fetchFn = options.fetchFn ?? fetch;
   const retryBaseDelayMs = options.retryBaseDelayMs ?? RETRY_BASE_DELAY_MS;
 
-  const tournaments = await fetchJsonWithRetry<TournamentSummary[]>(
-    TOURNAMENTS_URL,
-    fetchFn,
-    retryBaseDelayMs,
-  );
+  const { data: tournaments, rateLimitRemaining: listRemaining } =
+    await fetchJsonWithRetry<TournamentSummary[]>(
+      TOURNAMENTS_URL,
+      fetchFn,
+      retryBaseDelayMs,
+    );
 
   const standard = tournaments.filter(isStandardTournament);
   const inSetWindow =
@@ -437,6 +590,8 @@ export async function loadChampionSample(
   let toDate: string | undefined;
 
   let hitRateLimit = false;
+  let quotaExhausted =
+    listRemaining != null && listRemaining <= RATE_LIMIT_RESERVE;
   let rateLimitError: RateLimitError | undefined;
 
   // Fetch in bounded batches so we can backfill skipped/multi-deck/failed events
@@ -446,6 +601,13 @@ export async function loadChampionSample(
     cursor < candidates.length && used < CHAMPION_SAMPLE_SIZE;
     cursor += CHAMPION_CONCURRENCY
   ) {
+    if (quotaExhausted) {
+      console.warn(
+        `Limitless rate-limit quota nearly exhausted; stopping after ${used} tournaments`,
+      );
+      break;
+    }
+
     const needed = CHAMPION_SAMPLE_SIZE - used;
     const batchSize = Math.min(CHAMPION_CONCURRENCY, needed);
     const batch = candidates.slice(cursor, cursor + batchSize);
@@ -453,26 +615,52 @@ export async function loadChampionSample(
     const results = await Promise.all(
       batch.map(async (t) => {
         try {
-          const standings = await fetchJsonWithRetry<StandingPlayer[]>(
-            STANDINGS_URL(t.id),
-            fetchFn,
-            retryBaseDelayMs,
-          );
-          return { tournament: t, standings, rateLimited: undefined };
+          const { standings, rateLimitRemaining } =
+            await loadTournamentStandings(t.id, {
+              fetchFn: options.fetchFn,
+              retryBaseDelayMs,
+            });
+          return {
+            tournament: t,
+            standings,
+            rateLimitRemaining,
+            rateLimited: undefined,
+          };
         } catch (error) {
           if (error instanceof RateLimitError) {
-            return { tournament: t, standings: null, rateLimited: error };
+            return {
+              tournament: t,
+              standings: null,
+              rateLimitRemaining: 0,
+              rateLimited: error,
+            };
           }
           console.error("Champion standings fetch error:", t.id, error);
-          return { tournament: t, standings: null, rateLimited: undefined };
+          return {
+            tournament: t,
+            standings: null,
+            rateLimitRemaining: undefined,
+            rateLimited: undefined,
+          };
         }
       }),
     );
 
-    for (const { tournament, standings, rateLimited } of results) {
+    for (const {
+      tournament,
+      standings,
+      rateLimitRemaining,
+      rateLimited,
+    } of results) {
       if (rateLimited) {
         hitRateLimit = true;
         rateLimitError ??= rateLimited;
+      }
+      if (
+        rateLimitRemaining != null &&
+        rateLimitRemaining <= RATE_LIMIT_RESERVE
+      ) {
+        quotaExhausted = true;
       }
       if (used >= CHAMPION_SAMPLE_SIZE) break;
       if (!standings || !isCompletedSingleDeckStandings(standings)) continue;
@@ -494,7 +682,7 @@ export async function loadChampionSample(
     }
   }
 
-  if (hitRateLimit && used === 0) {
+  if ((hitRateLimit || quotaExhausted) && used === 0) {
     throw (
       rateLimitError ??
       new RateLimitError(

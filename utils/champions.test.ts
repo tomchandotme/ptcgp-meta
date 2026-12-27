@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  classifyStandingsForCache,
   isCompletedSingleDeckStandings,
   isStandardTournament,
   loadChampionSample,
   matchArchetypeSlug,
+  parseRateLimitRemaining,
   parseRetryAfterMs,
   RateLimitError,
   rollupTalliesToArchetypes,
@@ -401,5 +403,81 @@ describe("loadChampionSample integration", () => {
     expect(sample.byDeck.get("deck-a")?.titles).toBe(3);
     // Batch 1 (3) + Batch 2 (3) = 6; Batch 3 (t-6..t-8) never requested.
     expect(requestedStandings).toHaveLength(6);
+  });
+
+  test("classifies standings for per-tournament caching (valid, skip, unfinished)", () => {
+    expect(
+      classifyStandingsForCache([
+        { placing: null, deck: { id: "a", name: "A" } },
+      ]),
+    ).toBeNull();
+
+    expect(
+      classifyStandingsForCache([
+        { placing: 1, decks: { "1": { id: "a", name: "A" } } },
+      ]),
+    ).toEqual({ status: "skip" });
+
+    expect(
+      classifyStandingsForCache([
+        { placing: 1, deck: { id: "deck-a", name: "Deck A" } },
+        { placing: 2, deck: { name: "Deck B" } },
+      ]),
+    ).toEqual({
+      status: "valid",
+      standings: [
+        { placing: 1, deckKey: "deck-a" },
+        { placing: 2, deckKey: "Deck B" },
+      ],
+    });
+  });
+
+  test("parses IETF ratelimit remaining header and stops proactively when quota is low", async () => {
+    expect(
+      parseRateLimitRemaining(
+        new Headers({ ratelimit: '"50-in-5min"; r=12; t=140' }),
+      ),
+    ).toBe(12);
+    expect(parseRateLimitRemaining(new Headers())).toBeUndefined();
+
+    const requestedStandings: string[] = [];
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/tournaments?")) {
+        return new Response(
+          JSON.stringify(
+            Array.from({ length: 6 }, (_, idx) => ({
+              id: `t-${idx}`,
+              format: null,
+              players: 64,
+              date: `2026-12-${String(20 - idx).padStart(2, "0")}T00:00:00Z`,
+            })),
+          ),
+          {
+            status: 200,
+            headers: { ratelimit: '"50-in-5min"; r=4; t=200' },
+          },
+        );
+      }
+      requestedStandings.push(url);
+      // Batch 1 reports r=1 remaining; Batch 2 should not be issued.
+      return new Response(
+        JSON.stringify([
+          { placing: 1, deck: { id: "deck-a", name: "Deck A" } },
+        ]),
+        {
+          status: 200,
+          headers: { ratelimit: '"50-in-5min"; r=1; t=200' },
+        },
+      );
+    }) as typeof fetch;
+
+    const sample = await loadChampionSample({
+      fetchFn: mockFetch,
+      retryBaseDelayMs: 1,
+    });
+
+    expect(sample.tournaments).toBe(3);
+    expect(requestedStandings).toHaveLength(3);
   });
 });
