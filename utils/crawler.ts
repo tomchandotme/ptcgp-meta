@@ -1,7 +1,9 @@
+import { cache } from "react";
 import * as cheerio from "cheerio";
 import { unstable_cache } from "next/cache";
 import {
-  loadChampionSample,
+  getCachedChampionSample,
+  parseRetryAfterMs,
   type ChampionSampleMeta,
   type RecentFinish,
 } from "@/utils/champions";
@@ -9,7 +11,10 @@ import { enrichMetaRows, type DeckRole } from "@/utils/deckStats";
 import { parseSetInfo } from "@/utils/utils";
 
 const META_BASE_URL = "https://play.limitlesstcg.com/decks";
-const FETCH_TIMEOUT_MS = 15_000;
+const FETCH_TIMEOUT_MS = 12_000;
+const FETCH_MAX_RETRIES = 2;
+const FETCH_RETRY_BASE_DELAY_MS = 400;
+const FETCH_MAX_RETRY_WAIT_MS = 5_000;
 export const META_REVALIDATE_SECONDS = 3600;
 
 export type MetaFormat = "STANDARD" | "NOEX";
@@ -125,23 +130,92 @@ const attrToPercent = (raw: string, decimals: number): number | undefined => {
   return +pct.toFixed(decimals);
 };
 
-const fetchHtml = async (url: string) => {
-  try {
-    const data = await fetch(url, {
-      next: { revalidate: META_REVALIDATE_SECONDS },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: {
-        "User-Agent": "ptcgp-meta/1.0 (+https://ptcg-pocket-meta.vercel.app)",
-      },
-    });
-    if (!data.ok) {
-      throw new Error(`Failed to fetch meta data: ${data.statusText}`);
-    }
-    return await data.text();
-  } catch (error) {
-    console.error("Crawler fetch error:", error);
-    throw error;
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const isRetryableHttpStatus = (status: number) =>
+  status === 429 || status >= 500;
+
+class NonRetryableFetchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NonRetryableFetchError";
   }
+}
+
+export const fetchHtml = async (
+  url: string,
+  options: {
+    fetchFn?: (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    timeoutMs?: number;
+    maxRetries?: number;
+    retryBaseDelayMs?: number;
+  } = {},
+): Promise<string> => {
+  const fetchFn = options.fetchFn ?? fetch;
+  const timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+  const maxRetries = options.maxRetries ?? FETCH_MAX_RETRIES;
+  const retryBaseDelayMs =
+    options.retryBaseDelayMs ?? FETCH_RETRY_BASE_DELAY_MS;
+
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    let customDelayMs: number | undefined;
+
+    try {
+      const data = await fetchFn(url, {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {
+          "User-Agent": "ptcgp-meta/1.0 (+https://ptcg-pocket-meta.vercel.app)",
+        },
+      });
+      if (data.ok) {
+        return await data.text();
+      }
+
+      const message =
+        `Failed to fetch meta data: ${data.status} ${data.statusText}`.trim();
+      if (!isRetryableHttpStatus(data.status)) {
+        throw new NonRetryableFetchError(message);
+      }
+
+      if (data.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(data.headers);
+        if (retryAfterMs != null && retryAfterMs > FETCH_MAX_RETRY_WAIT_MS) {
+          throw new NonRetryableFetchError(message);
+        }
+        customDelayMs = retryAfterMs;
+      }
+
+      const err = new Error(message);
+      if (attempt === maxRetries) {
+        throw err;
+      }
+      lastError = err;
+    } catch (error) {
+      if (error instanceof NonRetryableFetchError || attempt === maxRetries) {
+        console.error("Crawler fetch error:", error);
+        throw error;
+      }
+      lastError = error;
+    }
+
+    const jitter = Math.random() * retryBaseDelayMs * 0.5;
+    const delayMs =
+      customDelayMs != null
+        ? customDelayMs
+        : retryBaseDelayMs * 2 ** attempt + jitter;
+    await sleep(delayMs);
+  }
+
+  console.error("Crawler fetch error:", lastError);
+  throw lastError;
 };
 
 const findMetaTable = ($: CheerioRoot) => {
@@ -368,7 +442,7 @@ async function computePageData(
 
   const setInfo = parseSetInfo(parsed.set);
   const championSampleData = isLatestStandard
-    ? await loadChampionSample({
+    ? await getCachedChampionSample({
         maxStandardTournaments: setInfo?.tournaments,
       }).catch((error) => {
         console.error("Champion sample error:", error);
@@ -411,6 +485,41 @@ const getCachedPageData = unstable_cache(
   { revalidate: META_REVALIDATE_SECONDS },
 );
 
+const inFlightPageData = new Map<string, Promise<MetaPageData>>();
+
+const loadDeduplicatedPageData = cache(
+  async (
+    setKey: string,
+    format: MetaFormat,
+    combine: boolean,
+  ): Promise<MetaPageData> => {
+    const flightKey = `${setKey}|${format}|${combine ? "1" : "0"}`;
+    const existing = inFlightPageData.get(flightKey);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        return await getCachedPageData(setKey, format, combine);
+      } catch (error) {
+        // Outside the Next.js incremental cache runtime (e.g. CLI/test invocations),
+        // fall back to direct execution rather than failing on missing cache context.
+        if (
+          error instanceof Error &&
+          error.message.includes("incrementalCache missing")
+        ) {
+          return computePageData(setKey || undefined, format, combine);
+        }
+        throw error;
+      }
+    })().finally(() => {
+      inFlightPageData.delete(flightKey);
+    });
+
+    inFlightPageData.set(flightKey, promise);
+    return promise;
+  },
+);
+
 export const getPageData = async (
   options: MetaQueryOptions = {},
 ): Promise<MetaPageData> => {
@@ -418,17 +527,5 @@ export const getPageData = async (
   const format = sanitizeFormat(options.format);
   const combine = Boolean(options.combine);
 
-  try {
-    return await getCachedPageData(setCode ?? "", format, combine);
-  } catch (error) {
-    // Outside the Next.js incremental cache runtime (e.g. CLI/test invocations),
-    // fall back to direct execution rather than failing on missing cache context.
-    if (
-      error instanceof Error &&
-      error.message.includes("incrementalCache missing")
-    ) {
-      return computePageData(setCode, format, combine);
-    }
-    throw error;
-  }
+  return loadDeduplicatedPageData(setCode ?? "", format, combine);
 };

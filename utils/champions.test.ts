@@ -4,6 +4,8 @@ import {
   isStandardTournament,
   loadChampionSample,
   matchArchetypeSlug,
+  parseRetryAfterMs,
+  RateLimitError,
   rollupTalliesToArchetypes,
   tallyStandings,
   type ChampionTally,
@@ -305,5 +307,99 @@ describe("loadChampionSample integration", () => {
     expect(sample.byDeck.get("deck-1")?.titles).toBe(2);
     expect(sample.fromDate).toBe("2026-12-21T00:00:00Z");
     expect(sample.toDate).toBe("2026-12-22T00:00:00Z");
+  });
+
+  test("parses Retry-After and IETF ratelimit reset headers", () => {
+    expect(parseRetryAfterMs(new Headers({ "retry-after": "12" }))).toBe(
+      12_000,
+    );
+    expect(
+      parseRetryAfterMs(new Headers({ ratelimit: '"50-in-5min"; r=0; t=212' })),
+    ).toBe(212_000);
+    expect(parseRetryAfterMs(new Headers())).toBeUndefined();
+  });
+
+  test("stops immediately on long-window 429 instead of hammering remaining candidates", async () => {
+    const requestedStandings: string[] = [];
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/tournaments?")) {
+        return new Response(
+          JSON.stringify(
+            Array.from({ length: 10 }, (_, idx) => ({
+              id: `t-${idx}`,
+              format: null,
+              players: 64,
+              date: `2026-12-${String(20 - idx).padStart(2, "0")}T00:00:00Z`,
+            })),
+          ),
+          { status: 200 },
+        );
+      }
+      requestedStandings.push(url);
+      return new Response("Too Many Requests", {
+        status: 429,
+        headers: { ratelimit: '"50-in-5min"; r=0; t=212' },
+      });
+    }) as typeof fetch;
+
+    await expect(
+      loadChampionSample({
+        fetchFn: mockFetch,
+        retryBaseDelayMs: 1,
+      }),
+    ).rejects.toBeInstanceOf(RateLimitError);
+
+    // Only the first batch (3 concurrent requests) should be attempted,
+    // with zero retries and zero subsequent batches.
+    expect(requestedStandings).toHaveLength(3);
+  });
+
+  test("keeps partial sample and stops further batches when 429 hits mid-run", async () => {
+    const requestedStandings: string[] = [];
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/tournaments?")) {
+        return new Response(
+          JSON.stringify(
+            Array.from({ length: 9 }, (_, idx) => ({
+              id: `t-${idx}`,
+              format: null,
+              players: 64,
+              date: `2026-12-${String(20 - idx).padStart(2, "0")}T00:00:00Z`,
+            })),
+          ),
+          { status: 200 },
+        );
+      }
+      requestedStandings.push(url);
+      // Batch 1 (t-0, t-1, t-2) succeeds; batch 2 (t-3, t-4, t-5) hits 429.
+      if (
+        url.includes("/t-0/") ||
+        url.includes("/t-1/") ||
+        url.includes("/t-2/")
+      ) {
+        return new Response(
+          JSON.stringify([
+            { placing: 1, deck: { id: "deck-a", name: "Deck A" } },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response("Too Many Requests", {
+        status: 429,
+        headers: { ratelimit: '"50-in-5min"; r=0; t=180' },
+      });
+    }) as typeof fetch;
+
+    const sample = await loadChampionSample({
+      fetchFn: mockFetch,
+      retryBaseDelayMs: 1,
+    });
+
+    expect(sample.tournaments).toBe(3);
+    expect(sample.byDeck.get("deck-a")?.titles).toBe(3);
+    // Batch 1 (3) + Batch 2 (3) = 6; Batch 3 (t-6..t-8) never requested.
+    expect(requestedStandings).toHaveLength(6);
   });
 });

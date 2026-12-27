@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildMetaUrl,
   extractDeckIdFromHref,
+  fetchHtml,
   parseAvailableFormats,
   parseAvailableSets,
   parseCurrentSet,
@@ -276,5 +277,65 @@ describe("parsePageHtml", () => {
     expect(parsed.defaultSetCode).toBe("A4a");
     expect(parsed.availableSets).toHaveLength(2);
     expect(parsed.availableFormats).toHaveLength(2);
+  });
+});
+
+describe("fetchHtml", () => {
+  test("retries transient timeout and 5xx errors before succeeding", async () => {
+    let attempts = 0;
+    const mockFetch = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new DOMException(
+          "The operation was aborted due to timeout",
+          "TimeoutError",
+        );
+      }
+      if (attempts === 2) {
+        return new Response("Service Unavailable", { status: 503 });
+      }
+      return new Response("<html>ok</html>", { status: 200 });
+    };
+
+    const html = await fetchHtml("https://play.limitlesstcg.com/decks", {
+      fetchFn: mockFetch,
+      retryBaseDelayMs: 1,
+    });
+
+    expect(html).toBe("<html>ok</html>");
+    expect(attempts).toBe(3);
+  });
+
+  test("does not retry non-retryable 404 or long-window 429 responses", async () => {
+    let attempts404 = 0;
+    const mock404 = async () => {
+      attempts404 += 1;
+      return new Response("Not Found", { status: 404 });
+    };
+
+    await expect(
+      fetchHtml("https://play.limitlesstcg.com/decks", {
+        fetchFn: mock404,
+        retryBaseDelayMs: 1,
+      }),
+    ).rejects.toThrow("404");
+    expect(attempts404).toBe(1);
+
+    let attempts429 = 0;
+    const mock429 = async () => {
+      attempts429 += 1;
+      return new Response("Too Many Requests", {
+        status: 429,
+        headers: { ratelimit: '"50-in-5min"; r=0; t=240' },
+      });
+    };
+
+    await expect(
+      fetchHtml("https://play.limitlesstcg.com/decks", {
+        fetchFn: mock429,
+        retryBaseDelayMs: 1,
+      }),
+    ).rejects.toThrow("429");
+    expect(attempts429).toBe(1);
   });
 });

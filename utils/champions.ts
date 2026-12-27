@@ -1,3 +1,5 @@
+import { unstable_cache } from "next/cache";
+
 const TOURNAMENTS_URL =
   "https://play.limitlesstcg.com/api/tournaments?game=POCKET&limit=60";
 const STANDINGS_URL = (id: string) =>
@@ -7,11 +9,60 @@ export const CHAMPION_SAMPLE_SIZE = 16;
 export const CHAMPION_MIN_PLAYERS = 32;
 export const CHAMPION_TOP_FOUR = 4;
 export const CHAMPION_TOP_CUT = 8;
+export const CHAMPION_REVALIDATE_SECONDS = 3600;
 const CHAMPION_FETCH_TIMEOUT_MS = 6_000;
 const CHAMPION_CONCURRENCY = 3;
 const CHAMPION_MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 350;
+const MAX_RETRY_WAIT_MS = 5_000;
 const MAX_RECENT_FINISHES = 6;
+
+export class RateLimitError extends Error {
+  readonly status = 429;
+  readonly retryAfterMs?: number;
+
+  constructor(message: string, retryAfterMs?: number) {
+    super(message);
+    this.name = "RateLimitError";
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+class NonRetryableHttpError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "NonRetryableHttpError";
+    this.status = status;
+  }
+}
+
+export function parseRetryAfterMs(headers: Headers): number | undefined {
+  const retryAfter = headers.get("retry-after")?.trim();
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.round(seconds * 1000);
+    }
+    const parsedDate = Date.parse(retryAfter);
+    if (!Number.isNaN(parsedDate)) {
+      return Math.max(0, parsedDate - Date.now());
+    }
+  }
+
+  // IETF RateLimit header, e.g. `"50-in-5min"; r=0; t=212`
+  const rateLimit = headers.get("ratelimit");
+  const resetMatch = rateLimit?.match(/\bt=(\d+)\b/i);
+  if (resetMatch?.[1]) {
+    const seconds = Number(resetMatch[1]);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.round(seconds * 1000);
+    }
+  }
+
+  return undefined;
+}
 
 export interface RecentFinish {
   tournamentId: string;
@@ -96,9 +147,10 @@ async function fetchJsonWithRetry<T>(
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= CHAMPION_MAX_RETRIES; attempt += 1) {
+    let customDelayMs: number | undefined;
+
     try {
       const res = await fetchFn(url, {
-        next: { revalidate: 3600 },
         signal: AbortSignal.timeout(CHAMPION_FETCH_TIMEOUT_MS),
         headers: {
           Accept: "application/json",
@@ -108,14 +160,49 @@ async function fetchJsonWithRetry<T>(
       if (res.ok) {
         return (await res.json()) as T;
       }
-      const err = new Error(
-        `Champion fetch failed: ${res.status} ${res.statusText}`,
-      );
-      if (!isRetryableStatus(res.status) || attempt === CHAMPION_MAX_RETRIES) {
-        throw err;
+
+      if (res.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(res.headers);
+        const err = new RateLimitError(
+          `Champion fetch failed: ${res.status} ${res.statusText}`.trim(),
+          retryAfterMs,
+        );
+        // Limitless enforces a 5-minute window (50 req / 300s). Don't hammer
+        // retries when the reset window is longer than we can wait.
+        if (
+          (retryAfterMs != null && retryAfterMs > MAX_RETRY_WAIT_MS) ||
+          attempt === CHAMPION_MAX_RETRIES
+        ) {
+          throw err;
+        }
+        customDelayMs = retryAfterMs;
+        lastError = err;
+      } else if (!isRetryableStatus(res.status)) {
+        throw new NonRetryableHttpError(
+          `Champion fetch failed: ${res.status} ${res.statusText}`.trim(),
+          res.status,
+        );
+      } else {
+        const err = new Error(
+          `Champion fetch failed: ${res.status} ${res.statusText}`.trim(),
+        );
+        if (attempt === CHAMPION_MAX_RETRIES) {
+          throw err;
+        }
+        lastError = err;
       }
-      lastError = err;
     } catch (error) {
+      if (error instanceof NonRetryableHttpError) {
+        throw error;
+      }
+      if (
+        error instanceof RateLimitError &&
+        ((error.retryAfterMs != null &&
+          error.retryAfterMs > MAX_RETRY_WAIT_MS) ||
+          attempt === CHAMPION_MAX_RETRIES)
+      ) {
+        throw error;
+      }
       lastError = error;
       if (attempt === CHAMPION_MAX_RETRIES) {
         throw error;
@@ -123,7 +210,11 @@ async function fetchJsonWithRetry<T>(
     }
 
     const jitter = Math.random() * retryBaseDelayMs * 0.5;
-    await sleep(retryBaseDelayMs * 2 ** attempt + jitter);
+    const delayMs =
+      customDelayMs != null
+        ? customDelayMs
+        : retryBaseDelayMs * 2 ** attempt + jitter;
+    await sleep(delayMs);
   }
 
   throw lastError;
@@ -345,6 +436,9 @@ export async function loadChampionSample(
   let fromDate: string | undefined;
   let toDate: string | undefined;
 
+  let hitRateLimit = false;
+  let rateLimitError: RateLimitError | undefined;
+
   // Fetch in bounded batches so we can backfill skipped/multi-deck/failed events
   // without issuing unnecessary API calls once CHAMPION_SAMPLE_SIZE is reached.
   for (
@@ -364,15 +458,22 @@ export async function loadChampionSample(
             fetchFn,
             retryBaseDelayMs,
           );
-          return { tournament: t, standings };
+          return { tournament: t, standings, rateLimited: undefined };
         } catch (error) {
+          if (error instanceof RateLimitError) {
+            return { tournament: t, standings: null, rateLimited: error };
+          }
           console.error("Champion standings fetch error:", t.id, error);
-          return { tournament: t, standings: null };
+          return { tournament: t, standings: null, rateLimited: undefined };
         }
       }),
     );
 
-    for (const { tournament, standings } of results) {
+    for (const { tournament, standings, rateLimited } of results) {
+      if (rateLimited) {
+        hitRateLimit = true;
+        rateLimitError ??= rateLimited;
+      }
       if (used >= CHAMPION_SAMPLE_SIZE) break;
       if (!standings || !isCompletedSingleDeckStandings(standings)) continue;
       const tallied = tallyStandings(standings, byDeck, tournament);
@@ -384,6 +485,22 @@ export async function loadChampionSample(
         if (!fromDate || tournament.date < fromDate) fromDate = tournament.date;
       }
     }
+
+    if (hitRateLimit) {
+      console.warn(
+        `Champion standings rate-limited (429); stopping after ${used} tournaments`,
+      );
+      break;
+    }
+  }
+
+  if (hitRateLimit && used === 0) {
+    throw (
+      rateLimitError ??
+      new RateLimitError(
+        "Champion standings rate-limited before collecting any tournaments",
+      )
+    );
   }
 
   return {
@@ -393,4 +510,75 @@ export async function loadChampionSample(
     fromDate,
     toDate,
   };
+}
+
+interface SerializedChampionSample {
+  byDeckEntries: Array<[string, ChampionTally]>;
+  tournaments: number;
+  minPlayers: number;
+  fromDate?: string;
+  toDate?: string;
+}
+
+const inFlightChampionSamples = new Map<string, Promise<ChampionSample>>();
+
+const getCachedSerializedChampionSample = unstable_cache(
+  async (maxStandardKey: string): Promise<SerializedChampionSample> => {
+    const maxStandardTournaments = maxStandardKey
+      ? Number(maxStandardKey)
+      : undefined;
+    const sample = await loadChampionSample({ maxStandardTournaments });
+    return {
+      byDeckEntries: [...sample.byDeck.entries()],
+      tournaments: sample.tournaments,
+      minPlayers: sample.minPlayers,
+      fromDate: sample.fromDate,
+      toDate: sample.toDate,
+    };
+  },
+  ["ptcgp-champion-sample-v1"],
+  { revalidate: CHAMPION_REVALIDATE_SECONDS },
+);
+
+/**
+ * Loads the latest Standard champion sample with both cross-request Next.js
+ * caching (shared across `combine=false` / `combine=true` / explicit default
+ * set queries) and in-process singleflight deduplication.
+ */
+export async function getCachedChampionSample(
+  options: Pick<LoadChampionSampleOptions, "maxStandardTournaments"> = {},
+): Promise<ChampionSample> {
+  const maxKey =
+    options.maxStandardTournaments != null && options.maxStandardTournaments > 0
+      ? String(options.maxStandardTournaments)
+      : "";
+
+  const existing = inFlightChampionSamples.get(maxKey);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<ChampionSample> => {
+    try {
+      const cached = await getCachedSerializedChampionSample(maxKey);
+      return {
+        byDeck: new Map(cached.byDeckEntries),
+        tournaments: cached.tournaments,
+        minPlayers: cached.minPlayers,
+        fromDate: cached.fromDate,
+        toDate: cached.toDate,
+      };
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.includes("incrementalCache missing")
+      ) {
+        return loadChampionSample(options);
+      }
+      throw error;
+    }
+  })().finally(() => {
+    inFlightChampionSamples.delete(maxKey);
+  });
+
+  inFlightChampionSamples.set(maxKey, promise);
+  return promise;
 }
