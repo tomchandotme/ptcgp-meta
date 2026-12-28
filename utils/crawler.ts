@@ -17,6 +17,16 @@ const FETCH_RETRY_BASE_DELAY_MS = 400;
 const FETCH_MAX_RETRY_WAIT_MS = 5_000;
 export const META_REVALIDATE_SECONDS = 3600;
 
+export function isSnapshotStale(
+  fetchedAt: string | undefined,
+  nowMs = Date.now(),
+): boolean {
+  if (!fetchedAt) return false;
+  const fetchedMs = Date.parse(fetchedAt);
+  if (Number.isNaN(fetchedMs)) return false;
+  return nowMs - fetchedMs >= META_REVALIDATE_SECONDS * 1000;
+}
+
 export type MetaFormat = "STANDARD" | "NOEX";
 
 export interface MetaQueryOptions {

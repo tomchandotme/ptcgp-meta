@@ -3,6 +3,8 @@ import {
   buildMetaUrl,
   extractDeckIdFromHref,
   fetchHtml,
+  isSnapshotStale,
+  META_REVALIDATE_SECONDS,
   parseAvailableFormats,
   parseAvailableSets,
   parseCurrentSet,
@@ -337,5 +339,27 @@ describe("fetchHtml", () => {
       }),
     ).rejects.toThrow("429");
     expect(attempts429).toBe(1);
+  });
+});
+
+describe("isSnapshotStale", () => {
+  test("returns true once fetchedAt age reaches META_REVALIDATE_SECONDS", () => {
+    const baseMs = Date.parse("2026-12-28T10:00:00.000Z");
+    const revalidateMs = META_REVALIDATE_SECONDS * 1000;
+
+    expect(
+      isSnapshotStale("2026-12-28T10:00:00.000Z", baseMs + revalidateMs - 1),
+    ).toBe(false);
+    expect(
+      isSnapshotStale("2026-12-28T10:00:00.000Z", baseMs + revalidateMs),
+    ).toBe(true);
+    expect(
+      isSnapshotStale("2026-12-27T06:32:00.000Z", baseMs + revalidateMs),
+    ).toBe(true);
+  });
+
+  test("returns false for missing or invalid timestamps", () => {
+    expect(isSnapshotStale(undefined, Date.now())).toBe(false);
+    expect(isSnapshotStale("not-a-date", Date.now())).toBe(false);
   });
 });

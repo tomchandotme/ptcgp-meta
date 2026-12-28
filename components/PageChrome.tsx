@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
+import { SnapshotStatus } from "@/components/SnapshotStatus";
 import type { ChampionSampleMeta, MetaFormat } from "@/utils/crawler";
 import { formatNumber, parseSetInfo } from "@/utils/utils";
 
@@ -35,12 +36,14 @@ export function PageHeader({
   set,
   format = "STANDARD",
   fetchedAt,
+  isStale = false,
   sourceUrl = DEFAULT_DATA_SOURCE_URL,
   championSample,
 }: {
   set?: string;
   format?: MetaFormat;
   fetchedAt?: string;
+  isStale?: boolean;
   sourceUrl?: string;
   championSample?: ChampionSampleMeta;
 }) {
@@ -100,15 +103,11 @@ export function PageHeader({
         </div>
 
         <div className="flex shrink-0 flex-col gap-1 text-xs text-muted-foreground sm:items-end">
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              aria-hidden="true"
-              className="size-1.5 rounded-full bg-energy"
-            />
-            {snapshotTime
-              ? `Cached hourly · ${snapshotTime} UTC`
-              : "Refreshes hourly"}
-          </span>
+          <SnapshotStatus
+            key={fetchedAt ?? "none"}
+            snapshotTime={snapshotTime}
+            isStale={isStale}
+          />
           <a
             href={sourceUrl}
             target="_blank"
