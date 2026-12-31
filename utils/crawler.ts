@@ -3,7 +3,9 @@ import * as cheerio from "cheerio";
 import { unstable_cache } from "next/cache";
 import {
   getCachedChampionSample,
+  normalizeMaxStandardTournaments,
   parseRetryAfterMs,
+  type ChampionSample,
   type ChampionSampleMeta,
   type RecentFinish,
 } from "@/utils/champions";
@@ -11,20 +13,16 @@ import { enrichMetaRows, type DeckRole } from "@/utils/deckStats";
 import { parseSetInfo } from "@/utils/utils";
 
 const META_BASE_URL = "https://play.limitlesstcg.com/decks";
-const FETCH_TIMEOUT_MS = 12_000;
+const FETCH_TIMEOUT_MS = 8_000;
 const FETCH_MAX_RETRIES = 2;
 const FETCH_RETRY_BASE_DELAY_MS = 400;
 const FETCH_MAX_RETRY_WAIT_MS = 5_000;
+const FALLBACK_MAX_AGE_MS = 86_400 * 1000;
+const MAX_FALLBACK_ENTRIES = 24;
 export const META_REVALIDATE_SECONDS = 3600;
 
-export function isSnapshotStale(
-  fetchedAt: string | undefined,
-  nowMs = Date.now(),
-): boolean {
-  if (!fetchedAt) return false;
-  const fetchedMs = Date.parse(fetchedAt);
-  if (Number.isNaN(fetchedMs)) return false;
-  return nowMs - fetchedMs >= META_REVALIDATE_SECONDS * 1000;
+export function getHourBucket(nowMs = Date.now()): string {
+  return String(Math.floor(nowMs / (META_REVALIDATE_SECONDS * 1000)));
 }
 
 export type MetaFormat = "STANDARD" | "NOEX";
@@ -33,6 +31,8 @@ export interface MetaQueryOptions {
   set?: string;
   format?: MetaFormat;
   combine?: boolean;
+  /** Whether to enrich rows with recent Standard champion/top-4 stats (default true). */
+  includeChampions?: boolean;
 }
 
 export interface SelectOption {
@@ -435,98 +435,231 @@ export const parsePageHtml = (
   };
 };
 
-async function computePageData(
+interface ParsedMetaSnapshot {
+  rows: ParsedMetaRow[];
+  set: string | undefined;
+  setCode: string | undefined;
+  defaultSetCode: string | undefined;
+  availableSets: SelectOption[];
+  availableFormats: SelectOption[];
+  fetchedAt: string;
+}
+
+async function fetchAndParseMeta(
   setCode: string | undefined,
   format: MetaFormat,
   combine: boolean,
-): Promise<MetaPageData> {
+): Promise<ParsedMetaSnapshot> {
   const url = buildMetaUrl({ set: setCode, format, combine });
   const rawHtml = await fetchHtml(url);
   const parsed = parsePageHtml(rawHtml);
 
-  const isLatestStandard =
-    format === "STANDARD" &&
-    (!setCode ||
-      !parsed.defaultSetCode ||
-      setCode.toUpperCase() === parsed.defaultSetCode.toUpperCase());
-
-  const setInfo = parseSetInfo(parsed.set);
-  const championSampleData = isLatestStandard
-    ? await getCachedChampionSample({
-        maxStandardTournaments: setInfo?.tournaments,
-      }).catch((error) => {
-        console.error("Champion sample error:", error);
-        return null;
-      })
-    : null;
-
-  const championByDeck =
-    championSampleData && championSampleData.tournaments > 0
-      ? championSampleData.byDeck
-      : undefined;
-  const championSample: ChampionSampleMeta | undefined =
-    championSampleData && championSampleData.tournaments > 0
-      ? {
-          tournaments: championSampleData.tournaments,
-          minPlayers: championSampleData.minPlayers,
-          fromDate: championSampleData.fromDate,
-          toDate: championSampleData.toDate,
-        }
-      : undefined;
+  // Valid NOEX pages with 0 decks still include the set selector; reject only
+  // completely broken / maintenance HTML so it is never cached for an hour.
+  if (parsed.rows.length === 0 && parsed.availableSets.length === 0) {
+    throw new Error("Limitless returned an empty meta page");
+  }
 
   return {
-    rows: enrichMetaRows(parsed.rows, championByDeck, { combine }),
-    set: parsed.set,
-    setCode: parsed.setCode,
-    defaultSetCode: parsed.defaultSetCode,
-    format,
-    combine,
-    availableSets: parsed.availableSets,
-    availableFormats: parsed.availableFormats,
-    championSample,
+    ...parsed,
     fetchedAt: new Date().toISOString(),
   };
 }
 
-const getCachedPageData = unstable_cache(
-  async (setKey: string, format: MetaFormat, combine: boolean) =>
-    computePageData(setKey || undefined, format, combine),
-  ["ptcgp-meta-snapshot-v2"],
-  { revalidate: META_REVALIDATE_SECONDS },
-);
-
-const inFlightPageData = new Map<string, Promise<MetaPageData>>();
-
-const loadDeduplicatedPageData = cache(
+const getCachedParsedMeta = unstable_cache(
   async (
     setKey: string,
     format: MetaFormat,
     combine: boolean,
-  ): Promise<MetaPageData> => {
-    const flightKey = `${setKey}|${format}|${combine ? "1" : "0"}`;
-    const existing = inFlightPageData.get(flightKey);
-    if (existing) return existing;
+    _hourBucket: string,
+  ): Promise<ParsedMetaSnapshot> =>
+    fetchAndParseMeta(setKey || undefined, format, combine),
+  ["ptcgp-meta-html-v1"],
+  { revalidate: META_REVALIDATE_SECONDS * 2 },
+);
 
-    const promise = (async () => {
-      try {
-        return await getCachedPageData(setKey, format, combine);
-      } catch (error) {
-        // Outside the Next.js incremental cache runtime (e.g. CLI/test invocations),
-        // fall back to direct execution rather than failing on missing cache context.
-        if (
-          error instanceof Error &&
-          error.message.includes("incrementalCache missing")
-        ) {
-          return computePageData(setKey || undefined, format, combine);
-        }
-        throw error;
+const getRequestHourBucket = cache(() => getHourBucket());
+
+const inFlightParsedMeta = new Map<string, Promise<ParsedMetaSnapshot>>();
+const lastGoodParsedMeta = new Map<
+  string,
+  { snapshot: ParsedMetaSnapshot; savedAtMs: number }
+>();
+
+function rememberGoodParsedMeta(
+  scopeKey: string,
+  snapshot: ParsedMetaSnapshot,
+) {
+  if (
+    !lastGoodParsedMeta.has(scopeKey) &&
+    lastGoodParsedMeta.size >= MAX_FALLBACK_ENTRIES
+  ) {
+    const oldestKey = lastGoodParsedMeta.keys().next().value;
+    if (oldestKey !== undefined) lastGoodParsedMeta.delete(oldestKey);
+  }
+  lastGoodParsedMeta.set(scopeKey, { snapshot, savedAtMs: Date.now() });
+}
+
+function getFallbackParsedMeta(
+  scopeKey: string,
+): ParsedMetaSnapshot | undefined {
+  const entry = lastGoodParsedMeta.get(scopeKey);
+  if (!entry) return undefined;
+  if (Date.now() - entry.savedAtMs > FALLBACK_MAX_AGE_MS) {
+    lastGoodParsedMeta.delete(scopeKey);
+    return undefined;
+  }
+  return entry.snapshot;
+}
+
+async function loadDeduplicatedParsedMeta(
+  setKey: string,
+  format: MetaFormat,
+  combine: boolean,
+  hourBucket: string,
+): Promise<ParsedMetaSnapshot> {
+  const scopeKey = `${setKey}|${format}|${combine ? "1" : "0"}`;
+  const flightKey = `${scopeKey}|${hourBucket}`;
+  const existing = inFlightParsedMeta.get(flightKey);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    try {
+      const snapshot = await getCachedParsedMeta(
+        setKey,
+        format,
+        combine,
+        hourBucket,
+      );
+      rememberGoodParsedMeta(scopeKey, snapshot);
+      return snapshot;
+    } catch (error) {
+      // Outside the Next.js incremental cache runtime (e.g. CLI/test invocations),
+      // fall back to direct execution rather than failing on missing cache context.
+      if (
+        error instanceof Error &&
+        error.message.includes("incrementalCache missing")
+      ) {
+        const snapshot = await fetchAndParseMeta(
+          setKey || undefined,
+          format,
+          combine,
+        );
+        rememberGoodParsedMeta(scopeKey, snapshot);
+        return snapshot;
       }
-    })().finally(() => {
-      inFlightPageData.delete(flightKey);
-    });
+      const fallback = getFallbackParsedMeta(scopeKey);
+      if (fallback) {
+        console.warn(
+          "Meta HTML refresh failed; serving warm fallback snapshot:",
+          error,
+        );
+        return fallback;
+      }
+      throw error;
+    }
+  })().finally(() => {
+    inFlightParsedMeta.delete(flightKey);
+  });
 
-    inFlightPageData.set(flightKey, promise);
-    return promise;
+  inFlightParsedMeta.set(flightKey, promise);
+  return promise;
+}
+
+const loadRequestPageData = cache(
+  async (
+    setKey: string,
+    format: MetaFormat,
+    combine: boolean,
+    includeChampions: boolean,
+    hourBucket: string,
+  ): Promise<MetaPageData> => {
+    const canSpeculateChampions =
+      includeChampions && format === "STANDARD" && !setKey;
+
+    let parsed: ParsedMetaSnapshot;
+    let championSampleData: ChampionSample | null = null;
+
+    if (canSpeculateChampions) {
+      // Fetch HTML and the latest Standard champion sample in parallel to avoid
+      // a serial waterfall on cold hourly refreshes.
+      const [parsedResult, speculativeChampions] = await Promise.all([
+        loadDeduplicatedParsedMeta(setKey, format, combine, hourBucket),
+        getCachedChampionSample({ hourBucket }).catch((error) => {
+          console.error("Champion sample error:", error);
+          return null;
+        }),
+      ]);
+      parsed = parsedResult;
+
+      const setInfo = parseSetInfo(parsed.set);
+      const cappedMax = normalizeMaxStandardTournaments(setInfo?.tournaments);
+      if (cappedMax != null) {
+        // Early in a brand-new set (< 60 tournaments), re-slice using the
+        // already-cached tournaments list and standings.
+        championSampleData = await getCachedChampionSample({
+          maxStandardTournaments: cappedMax,
+          hourBucket,
+        }).catch((error) => {
+          console.error("Champion sample error:", error);
+          return speculativeChampions;
+        });
+      } else {
+        championSampleData = speculativeChampions;
+      }
+    } else {
+      parsed = await loadDeduplicatedParsedMeta(
+        setKey,
+        format,
+        combine,
+        hourBucket,
+      );
+
+      const isLatestStandard =
+        includeChampions &&
+        format === "STANDARD" &&
+        (!setKey ||
+          !parsed.defaultSetCode ||
+          setKey.toUpperCase() === parsed.defaultSetCode.toUpperCase());
+
+      if (isLatestStandard) {
+        const setInfo = parseSetInfo(parsed.set);
+        championSampleData = await getCachedChampionSample({
+          maxStandardTournaments: setInfo?.tournaments,
+          hourBucket,
+        }).catch((error) => {
+          console.error("Champion sample error:", error);
+          return null;
+        });
+      }
+    }
+
+    const championByDeck =
+      championSampleData && championSampleData.tournaments > 0
+        ? championSampleData.byDeck
+        : undefined;
+    const championSample: ChampionSampleMeta | undefined =
+      championSampleData && championSampleData.tournaments > 0
+        ? {
+            tournaments: championSampleData.tournaments,
+            minPlayers: championSampleData.minPlayers,
+            fromDate: championSampleData.fromDate,
+            toDate: championSampleData.toDate,
+          }
+        : undefined;
+
+    return {
+      rows: enrichMetaRows(parsed.rows, championByDeck, { combine }),
+      set: parsed.set,
+      setCode: parsed.setCode,
+      defaultSetCode: parsed.defaultSetCode,
+      format,
+      combine,
+      availableSets: parsed.availableSets,
+      availableFormats: parsed.availableFormats,
+      championSample,
+      fetchedAt: parsed.fetchedAt,
+    };
   },
 );
 
@@ -536,6 +669,13 @@ export const getPageData = async (
   const setCode = sanitizeSetCode(options.set);
   const format = sanitizeFormat(options.format);
   const combine = Boolean(options.combine);
+  const includeChampions = options.includeChampions ?? true;
 
-  return loadDeduplicatedPageData(setCode ?? "", format, combine);
+  return loadRequestPageData(
+    setCode ?? "",
+    format,
+    combine,
+    includeChampions,
+    getRequestHourBucket(),
+  );
 };

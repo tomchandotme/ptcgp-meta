@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import {
   buildMetaUrl,
   getPageData,
-  isSnapshotStale,
   sanitizeFormat,
   sanitizeSetCode,
   type MetaQueryOptions,
@@ -13,7 +12,7 @@ import { MetaTable } from "@/components/MetaTable";
 import { PageFooter, PageHeader, PageShell } from "@/components/PageChrome";
 import { ReloadButton } from "@/components/ReloadButton";
 
-export const revalidate = 3600;
+export const maxDuration = 30;
 
 type RawSearchParams = Record<string, string | string[] | undefined>;
 
@@ -93,7 +92,6 @@ export default async function Home({
   } = pageData;
 
   const sourceUrl = buildMetaUrl({ set: setCode, format, combine });
-  const isStale = isSnapshotStale(fetchedAt);
 
   return (
     <PageShell>
@@ -101,7 +99,6 @@ export default async function Home({
         set={currentSet}
         format={format}
         fetchedAt={fetchedAt}
-        isStale={isStale}
         sourceUrl={sourceUrl}
         championSample={championSample}
       />

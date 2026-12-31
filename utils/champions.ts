@@ -1,7 +1,7 @@
 import { unstable_cache } from "next/cache";
 
-const TOURNAMENTS_URL =
-  "https://play.limitlesstcg.com/api/tournaments?game=POCKET&limit=60";
+export const TOURNAMENTS_LIMIT = 60;
+const TOURNAMENTS_URL = `https://play.limitlesstcg.com/api/tournaments?game=POCKET&limit=${TOURNAMENTS_LIMIT}`;
 const STANDINGS_URL = (id: string) =>
   `https://play.limitlesstcg.com/api/tournaments/${id}/standings`;
 
@@ -12,12 +12,23 @@ export const CHAMPION_TOP_CUT = 8;
 export const CHAMPION_REVALIDATE_SECONDS = 3600;
 const STANDINGS_CACHE_REVALIDATE_SECONDS = 86_400 * 14;
 const CHAMPION_FETCH_TIMEOUT_MS = 6_000;
+const CHAMPION_TOTAL_BUDGET_MS = 8_000;
 const CHAMPION_CONCURRENCY = 3;
 const CHAMPION_MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 350;
 const MAX_RETRY_WAIT_MS = 5_000;
 const RATE_LIMIT_RESERVE = 1;
 const MAX_RECENT_FINISHES = 6;
+const FALLBACK_MAX_AGE_MS = 86_400 * 1000;
+const MAX_FALLBACK_ENTRIES = 8;
+
+export function normalizeMaxStandardTournaments(
+  max?: number,
+): number | undefined {
+  if (max == null || !Number.isFinite(max) || max <= 0) return undefined;
+  const floored = Math.floor(max);
+  return floored >= TOURNAMENTS_LIMIT ? undefined : floored;
+}
 
 export class RateLimitError extends Error {
   readonly status = 429;
@@ -142,6 +153,10 @@ export interface LoadChampionSampleOptions {
   fetchFn?: typeof fetch;
   /** Optional delay override (ms) for retry tests. */
   retryBaseDelayMs?: number;
+  /** Optional UTC hour bucket key for shared cache alignment. */
+  hourBucket?: string;
+  /** Optional total time budget (ms) before returning partial results. */
+  totalBudgetMs?: number;
 }
 
 const emptySample = (): ChampionSample => ({
@@ -487,6 +502,90 @@ function hydrateCompactStandings(
   }));
 }
 
+const inFlightTournamentsList = new Map<
+  string,
+  Promise<JsonFetchResult<TournamentSummary[]>>
+>();
+
+const getCachedTournamentsList = unstable_cache(
+  async (_hourBucket: string): Promise<TournamentSummary[]> => {
+    const { data } =
+      await fetchJsonWithRetry<TournamentSummary[]>(TOURNAMENTS_URL);
+    return data;
+  },
+  ["ptcgp-tournaments-list-v1"],
+  { revalidate: CHAMPION_REVALIDATE_SECONDS * 2 },
+);
+
+async function loadTournamentsList(
+  hourBucket: string,
+  options: {
+    fetchFn?: typeof fetch;
+    retryBaseDelayMs: number;
+  },
+): Promise<JsonFetchResult<TournamentSummary[]>> {
+  if (options.fetchFn) {
+    return fetchJsonWithRetry<TournamentSummary[]>(
+      TOURNAMENTS_URL,
+      options.fetchFn,
+      options.retryBaseDelayMs,
+    );
+  }
+
+  const existing = inFlightTournamentsList.get(hourBucket);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<JsonFetchResult<TournamentSummary[]>> => {
+    try {
+      const data = await getCachedTournamentsList(hourBucket);
+      return { data };
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.includes("incrementalCache missing")
+      ) {
+        return fetchJsonWithRetry<TournamentSummary[]>(
+          TOURNAMENTS_URL,
+          fetch,
+          options.retryBaseDelayMs,
+        );
+      }
+      throw error;
+    }
+  })().finally(() => {
+    inFlightTournamentsList.delete(hourBucket);
+  });
+
+  inFlightTournamentsList.set(hourBucket, promise);
+  return promise;
+}
+
+class AsyncSemaphore {
+  private active = 0;
+  private readonly queue: Array<() => void> = [];
+
+  constructor(private readonly maxConcurrent: number) {}
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    if (this.active >= this.maxConcurrent) {
+      await new Promise<void>((resolve) => {
+        this.queue.push(resolve);
+      });
+    }
+    this.active += 1;
+    try {
+      return await task();
+    } finally {
+      this.active -= 1;
+      const next = this.queue.shift();
+      if (next) next();
+    }
+  }
+}
+
+const standingsHttpSemaphore = new AsyncSemaphore(CHAMPION_CONCURRENCY);
+let standingsRateLimitedUntilMs = 0;
+
 interface StandingsLookupResult {
   standings: StandingPlayer[] | null;
   rateLimitRemaining?: number;
@@ -496,9 +595,41 @@ const inFlightStandings = new Map<string, Promise<StandingsLookupResult>>();
 
 const getCachedStandingsRecord = unstable_cache(
   async (tournamentId: string): Promise<CachedStandingsRecord> => {
-    const { data } = await fetchJsonWithRetry<StandingPlayer[]>(
-      STANDINGS_URL(tournamentId),
-    );
+    const { data } = await standingsHttpSemaphore.run(async () => {
+      if (Date.now() < standingsRateLimitedUntilMs) {
+        throw new RateLimitError(
+          "Champion standings skipped during active rate-limit cooldown",
+          standingsRateLimitedUntilMs - Date.now(),
+        );
+      }
+      try {
+        const result = await fetchJsonWithRetry<StandingPlayer[]>(
+          STANDINGS_URL(tournamentId),
+        );
+        if (
+          result.rateLimitRemaining != null &&
+          result.rateLimitRemaining <= RATE_LIMIT_RESERVE
+        ) {
+          standingsRateLimitedUntilMs = Math.max(
+            standingsRateLimitedUntilMs,
+            Date.now() + 15_000,
+          );
+        }
+        return result;
+      } catch (error) {
+        if (error instanceof RateLimitError) {
+          const cooldownMs = Math.min(
+            Math.max(error.retryAfterMs ?? 30_000, 10_000),
+            300_000,
+          );
+          standingsRateLimitedUntilMs = Math.max(
+            standingsRateLimitedUntilMs,
+            Date.now() + cooldownMs,
+          );
+        }
+        throw error;
+      }
+    });
     const classified = classifyStandingsForCache(data);
     if (!classified) {
       throw new UnfinishedTournamentError(tournamentId);
@@ -562,21 +693,25 @@ async function loadTournamentStandings(
 export async function loadChampionSample(
   options: LoadChampionSampleOptions = {},
 ): Promise<ChampionSample> {
-  const fetchFn = options.fetchFn ?? fetch;
   const retryBaseDelayMs = options.retryBaseDelayMs ?? RETRY_BASE_DELAY_MS;
+  const hourBucket =
+    options.hourBucket ??
+    String(Math.floor(Date.now() / (CHAMPION_REVALIDATE_SECONDS * 1000)));
+  const deadlineMs =
+    Date.now() + (options.totalBudgetMs ?? CHAMPION_TOTAL_BUDGET_MS);
 
   const { data: tournaments, rateLimitRemaining: listRemaining } =
-    await fetchJsonWithRetry<TournamentSummary[]>(
-      TOURNAMENTS_URL,
-      fetchFn,
+    await loadTournamentsList(hourBucket, {
+      fetchFn: options.fetchFn,
       retryBaseDelayMs,
-    );
+    });
 
   const standard = tournaments.filter(isStandardTournament);
+  const maxStandard = normalizeMaxStandardTournaments(
+    options.maxStandardTournaments,
+  );
   const inSetWindow =
-    options.maxStandardTournaments != null && options.maxStandardTournaments > 0
-      ? standard.slice(0, options.maxStandardTournaments)
-      : standard;
+    maxStandard != null ? standard.slice(0, maxStandard) : standard;
 
   const candidates = inSetWindow.filter(
     (t) => (t.players ?? 0) >= CHAMPION_MIN_PLAYERS,
@@ -590,27 +725,36 @@ export async function loadChampionSample(
   let toDate: string | undefined;
 
   let hitRateLimit = false;
+  let hadFetchError = false;
   let quotaExhausted =
     listRemaining != null && listRemaining <= RATE_LIMIT_RESERVE;
   let rateLimitError: RateLimitError | undefined;
 
-  // Fetch in bounded batches so we can backfill skipped/multi-deck/failed events
-  // without issuing unnecessary API calls once CHAMPION_SAMPLE_SIZE is reached.
-  for (
-    let cursor = 0;
-    cursor < candidates.length && used < CHAMPION_SAMPLE_SIZE;
-    cursor += CHAMPION_CONCURRENCY
-  ) {
+  // When reading through the shared Next.js cache, batch up to `needed` so
+  // cached standings resolve in one round-trip while `standingsHttpSemaphore`
+  // keeps actual Limitless HTTP requests bounded to CHAMPION_CONCURRENCY.
+  // Custom fetchFn (tests) uses strict CHAMPION_CONCURRENCY batches.
+  let cursor = 0;
+  while (cursor < candidates.length && used < CHAMPION_SAMPLE_SIZE) {
     if (quotaExhausted) {
       console.warn(
         `Limitless rate-limit quota nearly exhausted; stopping after ${used} tournaments`,
       );
       break;
     }
+    if (used > 0 && Date.now() >= deadlineMs) {
+      console.warn(
+        `Champion sample time budget reached; stopping after ${used} tournaments`,
+      );
+      break;
+    }
 
     const needed = CHAMPION_SAMPLE_SIZE - used;
-    const batchSize = Math.min(CHAMPION_CONCURRENCY, needed);
+    const batchSize = options.fetchFn
+      ? Math.min(CHAMPION_CONCURRENCY, needed)
+      : needed;
     const batch = candidates.slice(cursor, cursor + batchSize);
+    cursor += batch.length;
 
     const results = await Promise.all(
       batch.map(async (t) => {
@@ -625,6 +769,7 @@ export async function loadChampionSample(
             standings,
             rateLimitRemaining,
             rateLimited: undefined,
+            failed: false,
           };
         } catch (error) {
           if (error instanceof RateLimitError) {
@@ -633,6 +778,7 @@ export async function loadChampionSample(
               standings: null,
               rateLimitRemaining: 0,
               rateLimited: error,
+              failed: true,
             };
           }
           console.error("Champion standings fetch error:", t.id, error);
@@ -641,6 +787,7 @@ export async function loadChampionSample(
             standings: null,
             rateLimitRemaining: undefined,
             rateLimited: undefined,
+            failed: true,
           };
         }
       }),
@@ -651,7 +798,11 @@ export async function loadChampionSample(
       standings,
       rateLimitRemaining,
       rateLimited,
+      failed,
     } of results) {
+      if (failed) {
+        hadFetchError = true;
+      }
       if (rateLimited) {
         hitRateLimit = true;
         rateLimitError ??= rateLimited;
@@ -691,6 +842,12 @@ export async function loadChampionSample(
     );
   }
 
+  if (hadFetchError && used === 0) {
+    throw new Error(
+      "Champion standings failed before collecting any tournaments",
+    );
+  }
+
   return {
     byDeck,
     tournaments: used,
@@ -709,13 +866,45 @@ interface SerializedChampionSample {
 }
 
 const inFlightChampionSamples = new Map<string, Promise<ChampionSample>>();
+const lastGoodChampionSamples = new Map<
+  string,
+  { sample: ChampionSample; savedAtMs: number }
+>();
+
+function rememberGoodChampionSample(key: string, sample: ChampionSample) {
+  if (sample.tournaments <= 0) return;
+  if (
+    !lastGoodChampionSamples.has(key) &&
+    lastGoodChampionSamples.size >= MAX_FALLBACK_ENTRIES
+  ) {
+    const oldestKey = lastGoodChampionSamples.keys().next().value;
+    if (oldestKey !== undefined) lastGoodChampionSamples.delete(oldestKey);
+  }
+  lastGoodChampionSamples.set(key, { sample, savedAtMs: Date.now() });
+}
+
+function getFallbackChampionSample(key: string): ChampionSample | undefined {
+  const entry = lastGoodChampionSamples.get(key);
+  if (!entry) return undefined;
+  if (Date.now() - entry.savedAtMs > FALLBACK_MAX_AGE_MS) {
+    lastGoodChampionSamples.delete(key);
+    return undefined;
+  }
+  return entry.sample;
+}
 
 const getCachedSerializedChampionSample = unstable_cache(
-  async (maxStandardKey: string): Promise<SerializedChampionSample> => {
+  async (
+    maxStandardKey: string,
+    hourBucket: string,
+  ): Promise<SerializedChampionSample> => {
     const maxStandardTournaments = maxStandardKey
       ? Number(maxStandardKey)
       : undefined;
-    const sample = await loadChampionSample({ maxStandardTournaments });
+    const sample = await loadChampionSample({
+      maxStandardTournaments,
+      hourBucket,
+    });
     return {
       byDeckEntries: [...sample.byDeck.entries()],
       tournaments: sample.tournaments,
@@ -724,49 +913,74 @@ const getCachedSerializedChampionSample = unstable_cache(
       toDate: sample.toDate,
     };
   },
-  ["ptcgp-champion-sample-v1"],
-  { revalidate: CHAMPION_REVALIDATE_SECONDS },
+  ["ptcgp-champion-sample-v2"],
+  { revalidate: CHAMPION_REVALIDATE_SECONDS * 2 },
 );
 
 /**
- * Loads the latest Standard champion sample with both cross-request Next.js
+ * Loads the latest Standard champion sample with hourly bucketed Next.js
  * caching (shared across `combine=false` / `combine=true` / explicit default
- * set queries) and in-process singleflight deduplication.
+ * set queries), in-process singleflight deduplication, and warm fallback.
  */
 export async function getCachedChampionSample(
-  options: Pick<LoadChampionSampleOptions, "maxStandardTournaments"> = {},
+  options: Pick<
+    LoadChampionSampleOptions,
+    "maxStandardTournaments" | "hourBucket"
+  > = {},
 ): Promise<ChampionSample> {
-  const maxKey =
-    options.maxStandardTournaments != null && options.maxStandardTournaments > 0
-      ? String(options.maxStandardTournaments)
-      : "";
+  const normalizedMax = normalizeMaxStandardTournaments(
+    options.maxStandardTournaments,
+  );
+  const maxKey = normalizedMax != null ? String(normalizedMax) : "";
+  const hourBucket =
+    options.hourBucket ??
+    String(Math.floor(Date.now() / (CHAMPION_REVALIDATE_SECONDS * 1000)));
+  const flightKey = `${maxKey}|${hourBucket}`;
 
-  const existing = inFlightChampionSamples.get(maxKey);
+  const existing = inFlightChampionSamples.get(flightKey);
   if (existing) return existing;
 
   const promise = (async (): Promise<ChampionSample> => {
     try {
-      const cached = await getCachedSerializedChampionSample(maxKey);
-      return {
+      const cached = await getCachedSerializedChampionSample(
+        maxKey,
+        hourBucket,
+      );
+      const sample: ChampionSample = {
         byDeck: new Map(cached.byDeckEntries),
         tournaments: cached.tournaments,
         minPlayers: cached.minPlayers,
         fromDate: cached.fromDate,
         toDate: cached.toDate,
       };
+      rememberGoodChampionSample(maxKey, sample);
+      return sample;
     } catch (error) {
       if (
         error instanceof Error &&
         error.message.includes("incrementalCache missing")
       ) {
-        return loadChampionSample(options);
+        const sample = await loadChampionSample({
+          maxStandardTournaments: normalizedMax,
+          hourBucket,
+        });
+        rememberGoodChampionSample(maxKey, sample);
+        return sample;
+      }
+      const fallback = getFallbackChampionSample(maxKey);
+      if (fallback) {
+        console.warn(
+          "Champion sample refresh failed; serving warm fallback sample:",
+          error,
+        );
+        return fallback;
       }
       throw error;
     }
   })().finally(() => {
-    inFlightChampionSamples.delete(maxKey);
+    inFlightChampionSamples.delete(flightKey);
   });
 
-  inFlightChampionSamples.set(maxKey, promise);
+  inFlightChampionSamples.set(flightKey, promise);
   return promise;
 }

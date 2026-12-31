@@ -22,7 +22,7 @@ export default async function OpenGraphImage() {
   }> = [];
 
   try {
-    const data = await getPageData();
+    const data = await getPageData({ includeChampions: false });
     const info = parseSetInfo(data.set);
     if (info?.name) setTitle = info.name;
     if (info?.code) setCodeLabel = `POKÉMON TCG POCKET · SET ${info.code}`;

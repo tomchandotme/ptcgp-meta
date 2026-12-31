@@ -3,7 +3,7 @@ import {
   buildMetaUrl,
   extractDeckIdFromHref,
   fetchHtml,
-  isSnapshotStale,
+  getHourBucket,
   META_REVALIDATE_SECONDS,
   parseAvailableFormats,
   parseAvailableSets,
@@ -342,24 +342,13 @@ describe("fetchHtml", () => {
   });
 });
 
-describe("isSnapshotStale", () => {
-  test("returns true once fetchedAt age reaches META_REVALIDATE_SECONDS", () => {
-    const baseMs = Date.parse("2026-12-28T10:00:00.000Z");
-    const revalidateMs = META_REVALIDATE_SECONDS * 1000;
+describe("getHourBucket", () => {
+  test("stays stable within a UTC hour and advances at the next hour boundary", () => {
+    const hourStart = Date.parse("2026-12-31T12:00:00.000Z");
+    const bucketMs = META_REVALIDATE_SECONDS * 1000;
 
-    expect(
-      isSnapshotStale("2026-12-28T10:00:00.000Z", baseMs + revalidateMs - 1),
-    ).toBe(false);
-    expect(
-      isSnapshotStale("2026-12-28T10:00:00.000Z", baseMs + revalidateMs),
-    ).toBe(true);
-    expect(
-      isSnapshotStale("2026-12-27T06:32:00.000Z", baseMs + revalidateMs),
-    ).toBe(true);
-  });
-
-  test("returns false for missing or invalid timestamps", () => {
-    expect(isSnapshotStale(undefined, Date.now())).toBe(false);
-    expect(isSnapshotStale("not-a-date", Date.now())).toBe(false);
+    const first = getHourBucket(hourStart);
+    expect(getHourBucket(hourStart + bucketMs - 1)).toBe(first);
+    expect(getHourBucket(hourStart + bucketMs)).toBe(String(Number(first) + 1));
   });
 });

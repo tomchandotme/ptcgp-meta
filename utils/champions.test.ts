@@ -5,11 +5,13 @@ import {
   isStandardTournament,
   loadChampionSample,
   matchArchetypeSlug,
+  normalizeMaxStandardTournaments,
   parseRateLimitRemaining,
   parseRetryAfterMs,
   RateLimitError,
   rollupTalliesToArchetypes,
   tallyStandings,
+  TOURNAMENTS_LIMIT,
   type ChampionTally,
   type StandingPlayer,
 } from "./champions";
@@ -475,6 +477,82 @@ describe("loadChampionSample integration", () => {
     const sample = await loadChampionSample({
       fetchFn: mockFetch,
       retryBaseDelayMs: 1,
+    });
+
+    expect(sample.tournaments).toBe(3);
+    expect(requestedStandings).toHaveLength(3);
+  });
+
+  test("normalizes maxStandardTournaments >= TOURNAMENTS_LIMIT to undefined", () => {
+    expect(normalizeMaxStandardTournaments(undefined)).toBeUndefined();
+    expect(normalizeMaxStandardTournaments(0)).toBeUndefined();
+    expect(normalizeMaxStandardTournaments(-5)).toBeUndefined();
+    expect(normalizeMaxStandardTournaments(TOURNAMENTS_LIMIT)).toBeUndefined();
+    expect(normalizeMaxStandardTournaments(342)).toBeUndefined();
+    expect(normalizeMaxStandardTournaments(12.9)).toBe(12);
+    expect(normalizeMaxStandardTournaments(TOURNAMENTS_LIMIT - 1)).toBe(
+      TOURNAMENTS_LIMIT - 1,
+    );
+  });
+
+  test("throws when all standings fail with transient 5xx so empty sample is not cached", async () => {
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/tournaments?")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "t-0",
+              format: null,
+              players: 64,
+              date: "2026-12-20T00:00:00Z",
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response("Internal Server Error", { status: 500 });
+    }) as typeof fetch;
+
+    await expect(
+      loadChampionSample({
+        fetchFn: mockFetch,
+        retryBaseDelayMs: 1,
+      }),
+    ).rejects.toThrow("Champion standings failed");
+  });
+
+  test("stops after collecting partial sample when totalBudgetMs is exceeded", async () => {
+    const requestedStandings: string[] = [];
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/tournaments?")) {
+        return new Response(
+          JSON.stringify(
+            Array.from({ length: 6 }, (_, idx) => ({
+              id: `t-${idx}`,
+              format: null,
+              players: 64,
+              date: `2026-12-${String(20 - idx).padStart(2, "0")}T00:00:00Z`,
+            })),
+          ),
+          { status: 200 },
+        );
+      }
+      requestedStandings.push(url);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return new Response(
+        JSON.stringify([
+          { placing: 1, deck: { id: "deck-a", name: "Deck A" } },
+        ]),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    const sample = await loadChampionSample({
+      fetchFn: mockFetch,
+      retryBaseDelayMs: 1,
+      totalBudgetMs: 10,
     });
 
     expect(sample.tournaments).toBe(3);
